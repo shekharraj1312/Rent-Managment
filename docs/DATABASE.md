@@ -10,7 +10,7 @@ PostgreSQL 16 accessed through Drizzle ORM. Migrations live in `src/db/migration
 - Every organization-owned table has `organization_id` and indexes that start with it.
 - Financial and history tables use `ON DELETE RESTRICT`.
 
-## Tables (after M2)
+## Tables (after M3)
 
 | Table | Owner | Purpose |
 |---|---|---|
@@ -23,6 +23,11 @@ PostgreSQL 16 accessed through Drizzle ORM. Migrations live in `src/db/migration
 | `property_units` | RentEase (M2) | Rooms, flats, shops: name, floor, configuration, area plus unit, furnishing, expected rent and usual deposit (**bigint paise**), status |
 | `property_assignments` | RentEase (M2) | Which property-manager membership may work on which property |
 | `member_invitations` | RentEase (M2) | Mobile-or-email invitations; token stored as SHA-256 only (ADR-015) |
+| `renters` | RentEase (M3) | People who rent: name, mobile (unique per org among active), email, address, emergency contact with consent, verification status, communication preference. No ID numbers (ADR-023) |
+| `tenancies` | RentEase (M3) | One agreement on one unit: status, start/end dates (`date`), billing period, first-period rule, due day, grace days, notice period, agreed deposit (paise), escalation, notice and cancellation fields |
+| `tenancy_renters` | RentEase (M3) | Renters on a tenancy; exactly one primary |
+| `tenancy_terms_history` | RentEase (M3) | Rent and maintenance charge (paise) effective from a date; append-only (ADR-022) |
+| `tenancy_events` | RentEase (M3) | Tenancy timeline; append-only |
 
 ## Constraints and indexes added beyond the generated schema
 
@@ -39,9 +44,14 @@ PostgreSQL 16 accessed through Drizzle ORM. Migrations live in `src/db/migration
 | `properties_org_name_uidx`, `property_units_property_name_uidx` | Case-insensitive unique names per organization and per property |
 | `properties_pin_chk`, lat/lng range, `archived ⇔ archived_at` | Data sanity |
 | `property_units` amount ≥ 0, area > 0, area ⇔ area unit | Money and area sanity |
+| `property_units_org_property_id_uq` (M3) | Target of the tenancy → unit composite FK, so a tenancy's property and unit always agree |
+| `tenancies_no_overlap_excl` (M3) | `EXCLUDE USING gist (unit_id WITH =, daterange(start_date, end_date, '[]') WITH &&)` while pending approval, scheduled, active or notice given (ADR-021) |
+| `tenancy_terms_guard`, `tenancy_events` append-only triggers (M3) | Terms: no UPDATE, DELETE only on drafts. Events: no UPDATE or DELETE |
+| `renters_org_phone_active_uidx`, renter phone and consent checks (M3) | One active renter per mobile per organization; emergency contact needs consent |
+| `tenancy_renters` one-primary partial unique index, `tenancy_terms_history (tenancy_id, effective_from)` unique, rent > 0 (M3) | Data sanity |
 | `member_invitations` contact XOR, role check, partial unique pending email and pending phone per org | One live invitation per person |
 
-## ERD (M2)
+## ERD (M3)
 
 ```
 user 1─* session            (session.active_organization_id → organization, no FK)
@@ -52,8 +62,12 @@ organization 1─* audit_logs *─1 user (actor, nullable)
 organization 1─* properties 1─* property_units
 properties 1─* property_assignments *─1 member (property managers)
 organization 1─* member_invitations
+organization 1─* renters
+property_units 1─* tenancies 1─* tenancy_renters *─1 renters
+tenancies 1─* tenancy_terms_history
+tenancies 1─* tenancy_events
 ```
 
 ## Planned (see APPROACH.md §6)
 
-`property_assignments`, `properties`, `property_units`, `renters`, `tenancies` (with a `btree_gist` exclusion constraint against overlapping tenancies), `tenancy_renters`, `tenancy_terms_history`, `rent_invoices` (with a partial unique index that excludes voided invoices), `payments`, `payment_allocations`, `document_counters`, deposits, expenses and maintenance.
+`rent_invoices` (with a partial unique index that excludes voided invoices), `payments`, `payment_allocations`, `document_counters`, deposits, expenses and maintenance.

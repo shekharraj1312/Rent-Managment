@@ -73,3 +73,56 @@ export const optionalDecimal = (opts: { min: number; max: number; scale: number;
     .optional();
 
 export const uuidParam = z.uuid();
+
+export const requiredIndianMobile = z
+  .string({ error: "Enter a mobile number" })
+  .trim()
+  .min(1, "Enter a mobile number")
+  .transform((v, ctx) => {
+    const n = normalizeIndianMobile(v);
+    if (!n) {
+      ctx.addIssue({ code: "custom", message: "Enter a valid 10-digit Indian mobile number" });
+      return z.NEVER;
+    }
+    return n;
+  });
+
+export const optionalEmail = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .optional()
+  .transform((v, ctx) => {
+    if (v === undefined || v === "") return undefined;
+    if (!z.email().safeParse(v).success) {
+      ctx.addIssue({ code: "custom", message: "Enter a valid email address" });
+      return z.NEVER;
+    }
+    return v;
+  });
+
+/** Optional whole number in a range, from a form string. */
+export const optionalInt = (opts: { min: number; max: number; label: string }) =>
+  z
+    .union([z.string(), z.number()])
+    .optional()
+    .transform((v, ctx) => {
+      if (v === undefined || v === "") return undefined;
+      const n = typeof v === "number" ? v : Number(v.trim());
+      if (!Number.isInteger(n) || n < opts.min || n > opts.max) {
+        ctx.addIssue({ code: "custom", message: `Enter ${opts.label} between ${opts.min} and ${opts.max}` });
+        return z.NEVER;
+      }
+      return n;
+    });
+
+/** Required whole number in a range, from a form string. */
+export const requiredInt = (opts: { min: number; max: number; label: string }) =>
+  z.union([z.string(), z.number()]).transform((v, ctx) => {
+    const n = typeof v === "number" ? v : v.trim() === "" ? NaN : Number(v.trim());
+    if (!Number.isInteger(n) || n < opts.min || n > opts.max) {
+      ctx.addIssue({ code: "custom", message: `Enter ${opts.label} between ${opts.min} and ${opts.max}` });
+      return z.NEVER;
+    }
+    return n;
+  });

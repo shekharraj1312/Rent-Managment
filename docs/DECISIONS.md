@@ -57,3 +57,21 @@ Users can set a unit to vacant, reserved, under maintenance or inactive, but nev
 
 ## ADR-019 Safe `next` redirect after sign-in
 The proxy adds `?next=<path>` when it bounces a signed-out user, and invitation links use it too. `safeNextPath` accepts only same-origin absolute paths (no `//host`, backslashes, schemes or control characters), so `next` can't become an open redirect. The auth forms read it on the client after hydration, so they stay in the static shell and typed input is never lost.
+
+## ADR-020 Unit status follows tenancies; "scheduled" means upcoming
+Activating a tenancy sets it to **scheduled** when the start date is in the future and **active** otherwise. `syncUnitOccupancy` then derives the unit's status from its tenancies: a started tenancy makes it **occupied**, an upcoming one only makes it **reserved**, and when none holds it an occupied or reserved unit goes back to **vacant**. Maintenance and inactive are left alone. A daily job (`advanceTenancyStatuses`, run by `pnpm jobs:tenancies` until Inngest arrives in M4) promotes scheduled tenancies whose start date has arrived. Reading or changing a tenancy also promotes it lazily, and screens use `effectiveTenancyStatus`, so the UI is correct even if the job hasn't run. This completes ADR-018.
+
+## ADR-021 Overlapping tenancies are blocked by the database
+A `btree_gist` exclusion constraint (`tenancies_no_overlap_excl`) rejects two tenancies on the same unit whose `[start_date, end_date]` ranges overlap, while either is pending approval, scheduled, active or under notice. Drafts may overlap freely. Activation locks the unit row `FOR UPDATE` and runs a friendly pre-check, so users get a message naming the clashing dates. The constraint is the backstop: a race or a bug that skips the pre-check still fails with `23P01`, which becomes `TENANCY_OVERLAP`. The integration suite proves it with two simultaneous activations (one wins) and a direct insert that bypasses the service.
+
+## ADR-022 Rent terms and tenancy events are append-only
+Rent changes are rows in `tenancy_terms_history` (initial, renewal, revision), each effective from a date. The rent on any day is the latest row on or before it, which M4 invoicing will read. A trigger forbids UPDATE, and allows DELETE only while the tenancy is still a draft (editing a draft replaces its initial row). `tenancy_events` is a timeline that can't be changed (trigger), ordered by an identity `sequence` for events in the same instant. Both carry the composite `(organization_id, tenancy_id)` FK.
+
+## ADR-023 Renters hold no identity numbers yet
+Renters store name, mobile (unique per organization among active renters), optional email, address, occupation, occupants, an emergency contact (only with recorded consent), a verification status and a communication preference. Aadhaar or other ID **numbers are not stored**; ID documents arrive with private storage, encryption and access logging in the storage milestone. Property managers see renters they created or renters on tenancies in their assigned properties (`renterScopeCondition`).
+
+## ADR-024 Cancel is not move-out
+**Cancel** is for a tenancy that should never have counted: a draft being discarded, or an activated tenancy entered by mistake. It needs a reason, keeps the record with status `cancelled`, and frees the unit. **Move-out** (M4) ends a real tenancy and settles the deposit. Notice records the planned move-out date and can be withdrawn, which restores the original end date unless another tenancy has since been booked. Once invoices exist (M4), cancelling a tenancy that has invoices and backdating a rent change into an invoiced period will be refused.
+
+## ADR-025 Correlated subqueries name the outer table
+Drizzle 0.45 writes select-list columns unqualified (`"id"`) in single-table queries. Inside a hand-written correlated subquery that silently binds to the subquery's own table, or fails as ambiguous. Subqueries in a SELECT list therefore name the outer table explicitly (`"tenancies"."id"`). WHERE clauses are qualified by Drizzle, so organization and property scoping were never affected. A regression test covers it.

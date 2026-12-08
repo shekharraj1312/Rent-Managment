@@ -43,10 +43,21 @@ Every action returns `ActionResult<T>`:
 | `changeMemberRoleAction` | `{ memberId, role }` | `member:update`; owner rules (below) |
 | `setMemberStatusAction` | `{ memberId, status: active\|suspended }` | `member:update` |
 | `removeMemberAction` | `{ memberId }` | `member:delete`; history kept, assignments removed |
+| `createRenterAction` / `updateRenterAction` | renter fields / `{ renterId, renter }` | `renter:create` / `renter:update`. Duplicate active mobile → `DOMAIN_ERROR` |
+| `archiveRenterAction` / `restoreRenterAction` | `{ renterId }` | `renter:archive`; refused while on a live tenancy |
+| `createTenancyAction` | unit, renter (new or existing), dates, rent, deposit, billing terms, `activate?` | `tenancy:create` (+ `tenancy:activate` when activating). Overlap → `DOMAIN_ERROR` (`TENANCY_OVERLAP`) |
+| `activateTenancyAction` | `{ tenancyId }` | `tenancy:activate`. Future start → scheduled, unit reserved; otherwise active, unit occupied |
+| `updateDraftAction` | `{ tenancyId, ...terms }` | `tenancy:update`; drafts only |
+| `updateTenancyDetailsAction` | `{ tenancyId, dueDay, graceDays, noticePeriodDays, escalation…, notes }` | `tenancy:update`; dates and rent change only through the actions below |
+| `giveNoticeAction` / `withdrawNoticeAction` | `{ tenancyId, noticeGivenOn, moveOutDate, givenBy }` / `{ tenancyId }` | `tenancy:move_out` |
+| `renewTenancyAction` | `{ tenancyId, newEndDate, newRent?, newMaintenanceCharge?, effectiveFrom?, note? }` | `tenancy:update`; adds a renewal terms row |
+| `reviseRentAction` | `{ tenancyId, effectiveFrom, rent, maintenanceCharge?, note? }` | `tenancy:update`; adds a revision terms row |
+| `cancelTenancyAction` | `{ tenancyId, reason }` | `tenancy:activate`; frees the unit (ADR-024) |
+| `addCoRenterAction` / `removeCoRenterAction` | `{ tenancyId, renter }` / `{ tenancyId, renterId }` | `tenancy:update`; the primary renter can't be removed |
 
 Team rules: nobody changes their own membership; only owners change owners or grant owner; an organization always keeps at least one active owner.
 
-Property managers see and act on **assigned properties only**. Every property and unit query adds an `EXISTS` check on `property_assignments` for them, and an unassigned or foreign ID gives the same not-found or access-denied result as a missing one.
+Property managers see and act on **assigned properties only** (tenancies included; renters they created or who rent in those properties). Every property and unit query adds an `EXISTS` check on `property_assignments` for them, and an unassigned or foreign ID gives the same not-found or access-denied result as a missing one.
 
 ## `/api/v1`
 

@@ -181,3 +181,99 @@ describe("property manager scoping", () => {
     await expect(setPropertyAssignments(db, pm, other.propertyId, [pmMember])).rejects.toBeInstanceOf(AccessDeniedError);
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* Milestone 3: renters and tenancies                                  */
+/* ------------------------------------------------------------------ */
+describe("renter and tenancy isolation", () => {
+  it("another organization's renters and tenancies are indistinguishable from missing ones", async () => {
+    const { createProperty } = await import("@/features/properties/service");
+    const { createUnit } = await import("@/features/units/service");
+    const { createRenter, getAccessibleRenter, updateRenter, setRenterArchived, listRenters } = await import("@/features/renters/service");
+    const { listRentersQuerySchema } = await import("@/features/renters/validation");
+    const t = await import("@/features/tenancies/service");
+    const { listTenanciesQuerySchema } = await import("@/features/tenancies/validation");
+    const { orgContext, propertyInput, unitInput, renterInput, tenancyInput } = await import("../support/factories");
+    const a = await orgContext(ownerA, orgA);
+    const b = await orgContext(ownerB, orgB);
+
+    const rIn = renterInput({ fullName: "Only In A Renter" });
+    const { renterId } = await createRenter(db, a, rIn);
+    const { propertyId } = await createProperty(db, a, propertyInput());
+    const { unitId } = await createUnit(db, a, propertyId, unitInput());
+    const { tenancyId } = await t.createTenancy(db, a, tenancyInput(unitId, { renterMode: "existing", renterId, activate: true }), { today: "2027-01-15" });
+
+    await expect(getAccessibleRenter(db, b, renterId)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(updateRenter(db, b, renterId, rIn)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(setRenterArchived(db, b, renterId, true)).rejects.toBeInstanceOf(AccessDeniedError);
+    expect((await listRenters(db, b, listRentersQuerySchema.parse({ q: "Only In A" }))).total).toBe(0);
+
+    const opts = { today: "2027-01-15" };
+    await expect(t.getTenancyDetail(db, b, tenancyId)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(t.activateTenancy(db, b, tenancyId, opts)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(t.giveNotice(db, b, { tenancyId, noticeGivenOn: "2027-01-15", moveOutDate: "2027-02-15", givenBy: "renter" }, opts)).rejects.toBeInstanceOf(
+      AccessDeniedError,
+    );
+    await expect(t.renewTenancy(db, b, { tenancyId, newEndDate: "2029-01-01" }, opts)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(t.reviseRent(db, b, { tenancyId, effectiveFrom: "2027-06-01", rent: 1n }, opts)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(t.cancelTenancy(db, b, { tenancyId, reason: "hostile" }, opts)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(t.addCoRenter(db, b, { tenancyId, renter: { mode: "existing", renterId } }, opts)).rejects.toBeInstanceOf(AccessDeniedError);
+    expect((await t.listTenancies(db, b, listTenanciesQuerySchema.parse({}), opts)).total).toBe(0);
+    expect(await t.listUnitTenancies(db, b, unitId, opts)).toEqual([]);
+
+    // B can't start a tenancy on A's unit, or attach A's renter to its own tenancy.
+    await expect(t.createTenancy(db, b, tenancyInput(unitId), opts)).rejects.toBeInstanceOf(AccessDeniedError);
+    const bProp = await createProperty(db, b, propertyInput());
+    const bUnit = await createUnit(db, b, bProp.propertyId, unitInput());
+    await expect(t.createTenancy(db, b, tenancyInput(bUnit.unitId, { renterMode: "existing", renterId }), opts)).rejects.toBeInstanceOf(AccessDeniedError);
+    const bT = await t.createTenancy(db, b, tenancyInput(bUnit.unitId), opts);
+    await expect(t.addCoRenter(db, b, { tenancyId: bT.tenancyId, renter: { mode: "existing", renterId } }, opts)).rejects.toBeInstanceOf(AccessDeniedError);
+  });
+});
+
+describe("property manager scoping for renters and tenancies", () => {
+  it("sees tenancies and renters only for assigned properties, plus renters they added", async () => {
+    const { createProperty, setPropertyAssignments } = await import("@/features/properties/service");
+    const { createUnit } = await import("@/features/units/service");
+    const { createRenter, getAccessibleRenter, listRenters } = await import("@/features/renters/service");
+    const { listRentersQuerySchema } = await import("@/features/renters/validation");
+    const t = await import("@/features/tenancies/service");
+    const { listTenanciesQuerySchema } = await import("@/features/tenancies/validation");
+    const { orgContext, propertyInput, unitInput, renterInput, tenancyInput } = await import("../support/factories");
+    const opts = { today: "2027-01-15" };
+
+    const owner = await orgContext(ownerA, orgA);
+    const pmUser = (await createTestUser("Tenancy PM")).id;
+    const pmMember = await addMember(orgA, pmUser, "property_manager");
+    const pm = await orgContext(pmUser, orgA);
+
+    const mine = await createProperty(db, owner, propertyInput());
+    const theirs = await createProperty(db, owner, propertyInput());
+    await setPropertyAssignments(db, owner, mine.propertyId, [pmMember]);
+    const myUnit = await createUnit(db, owner, mine.propertyId, unitInput());
+    const theirUnit = await createUnit(db, owner, theirs.propertyId, unitInput());
+
+    const myT = await t.createTenancy(db, owner, tenancyInput(myUnit.unitId, { newRenterName: "Visible Renter", activate: true }), opts);
+    const theirT = await t.createTenancy(db, owner, tenancyInput(theirUnit.unitId, { newRenterName: "Hidden Renter", activate: true }), opts);
+    const loose = await createRenter(db, owner, renterInput({ fullName: "Unattached Renter" }));
+
+    const list = await t.listTenancies(db, pm, listTenanciesQuerySchema.parse({}), opts);
+    expect(list.rows.map((r) => r.id)).toEqual([myT.tenancyId]);
+    await expect(t.getTenancyDetail(db, pm, theirT.tenancyId)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(t.giveNotice(db, pm, { tenancyId: theirT.tenancyId, noticeGivenOn: "2027-01-15", moveOutDate: "2027-02-15", givenBy: "renter" }, opts)).rejects.toBeInstanceOf(
+      AccessDeniedError,
+    );
+    await expect(t.createTenancy(db, pm, tenancyInput(theirUnit.unitId), opts)).rejects.toBeInstanceOf(AccessDeniedError);
+
+    const visible = (await listRenters(db, pm, listRentersQuerySchema.parse({}))).rows.map((r) => r.fullName);
+    expect(visible).toContain("Visible Renter");
+    expect(visible).not.toContain("Hidden Renter");
+    await expect(getAccessibleRenter(db, pm, loose.renterId)).rejects.toBeInstanceOf(AccessDeniedError);
+
+    // A renter the PM adds is visible to them, and can be put on a tenancy in an assigned property.
+    const own = await createRenter(db, pm, renterInput({ fullName: "PM Added Renter" }));
+    expect((await getAccessibleRenter(db, pm, own.renterId)).fullName).toBe("PM Added Renter");
+    const unit2 = await createUnit(db, owner, mine.propertyId, unitInput());
+    await t.createTenancy(db, pm, tenancyInput(unit2.unitId, { renterMode: "existing", renterId: own.renterId, activate: true }), opts);
+  });
+});

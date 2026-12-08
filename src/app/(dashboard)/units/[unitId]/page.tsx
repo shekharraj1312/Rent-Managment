@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Pencil } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 import { requirePageOrgContext } from "@/server/auth/session";
 import { can } from "@/server/permissions/context";
 import { db } from "@/server/db";
@@ -10,6 +10,9 @@ import { getAccessibleUnit } from "@/features/units/service";
 import { AREA_UNIT_LABELS, FURNISHING_LABELS } from "@/features/units/constants";
 import { UnitStatusBadge } from "@/features/units/unit-status-badge";
 import { UnitStatusControl } from "@/features/units/unit-status-control";
+import { listUnitTenancies } from "@/features/tenancies/service";
+import { TenancyStatusBadge } from "@/features/tenancies/tenancy-status-badge";
+import { formatBusinessDate, todayIST } from "@/lib/business-dates";
 import { PageHeader } from "@/components/layout/page-header";
 import { EmptyState, LoadingState } from "@/components/feedback/states";
 import { Button } from "@/components/ui/button";
@@ -36,6 +39,10 @@ async function UnitDetail({ params }: Pick<PageProps<"/units/[unitId]">, "params
   if (!row) notFound();
   const { unit: u, property: p } = row;
   const editable = p.status === "active" && can(ctx, "unit:update");
+  const today = todayIST();
+  const history = can(ctx, "tenancy:read") ? await listUnitTenancies(db, ctx, u.id, { today }) : [];
+  const holding = history.some((t) => ["pending_approval", "scheduled", "active", "notice_given"].includes(t.status));
+  const canStart = p.status === "active" && u.status !== "inactive" && can(ctx, "tenancy:create");
 
   const facts: [string, string | null][] = [
     ["Configuration", u.configuration],
@@ -90,11 +97,37 @@ async function UnitDetail({ params }: Pick<PageProps<"/units/[unitId]">, "params
         </Card>
       )}
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle as="h2">Tenancy history</CardTitle>
+          {canStart && (
+            <Button asChild size="sm" variant={holding ? "outline" : "default"}>
+              <Link href={`/tenancies/new?unitId=${u.id}`}>
+                <Plus aria-hidden /> {holding ? "Plan next tenancy" : "Start tenancy"}
+              </Link>
+            </Button>
+          )}
         </CardHeader>
         <CardContent>
-          <EmptyState title="No tenancies yet" description="Tenants and tenancies arrive in the next milestone. Their history will show here." />
+          {history.length === 0 ? (
+            <EmptyState title="No tenancies yet" description={canStart ? "Start a tenancy when a renter moves in." : undefined} />
+          ) : (
+            <ul className="divide-y">
+              {history.map((t) => (
+                <li key={t.id}>
+                  <Link href={`/tenancies/${t.id}`} className="hover:bg-accent -mx-2 flex items-center gap-3 rounded-md px-2 py-2">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{t.primaryRenter ?? "—"}</span>
+                      <span className="text-muted-foreground block text-sm">
+                        {formatBusinessDate(t.startDate)} – {t.endDate ? formatBusinessDate(t.endDate) : "ongoing"}
+                        {t.currentRentPaise != null && ` · ${formatInr(t.currentRentPaise)}/mo`}
+                      </span>
+                    </span>
+                    <TenancyStatusBadge tenancy={t} today={today} />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
         </CardContent>
       </Card>
     </div>

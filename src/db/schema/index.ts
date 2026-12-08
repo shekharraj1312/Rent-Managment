@@ -3,3 +3,4 @@ export * from "./app";
 export * from "./enums";
 export * from "./properties";
 export * from "./team";
+export * from "./tenancies";

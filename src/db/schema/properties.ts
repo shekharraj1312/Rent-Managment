@@ -92,6 +92,8 @@ export const propertyUnits = pgTable(
       foreignColumns: [properties.organizationId, properties.id],
     }).onDelete("restrict"),
     unique("property_units_org_id_uq").on(t.organizationId, t.id),
+    // Target for tenancies' (org, property, unit) FK: proves the unit belongs to the property.
+    unique("property_units_org_property_id_uq").on(t.organizationId, t.propertyId, t.id),
     uniqueIndex("property_units_property_name_uidx").on(t.propertyId, sql`lower(${t.name})`),
     index("property_units_org_property_idx").on(t.organizationId, t.propertyId),
     index("property_units_org_status_idx").on(t.organizationId, t.status),

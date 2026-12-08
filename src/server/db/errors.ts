@@ -19,3 +19,9 @@ function findPgError(err: unknown): { code?: string; constraint?: string } | nul
   }
   return null;
 }
+
+/** True when `err` is a Postgres exclusion-constraint violation (e.g. overlapping tenancies). */
+export function isExclusionViolation(err: unknown, constraint?: string): boolean {
+  const e = findPgError(err);
+  return !!e && e.code === "23P01" && (!constraint || e.constraint === constraint);
+}

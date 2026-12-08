@@ -29,6 +29,20 @@
       "when": 1796742517518,
       "tag": "0003_properties_units_team",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796746427772,
+      "tag": "0004_renters_tenancies",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796746444213,
+      "tag": "0005_tenancy_overlap_and_history",
+      "breakpoints": true
     }
   ]
 }

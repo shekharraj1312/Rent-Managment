@@ -4,7 +4,7 @@ test("key pages fit a 320px-wide phone without sideways scrolling", async ({ pag
   await clearRateLimits();
   await onboardLandlord(page, "Overflow Org");
   await page.setViewportSize({ width: 320, height: 700 });
-  for (const path of ["/dashboard", "/properties", "/properties/new", "/units", "/team", "/settings"]) {
+  for (const path of ["/dashboard", "/properties", "/properties/new", "/units", "/renters", "/renters/new", "/tenancies", "/tenancies/new", "/team", "/settings"]) {
     await page.goto(path);
     await page.waitForLoadState("networkidle");
     const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

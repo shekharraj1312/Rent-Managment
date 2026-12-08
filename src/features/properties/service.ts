@@ -10,6 +10,7 @@ import { writeAudit } from "@/server/audit/audit";
 import { DomainError } from "@/server/actions";
 import { isUniqueViolation } from "@/server/db/errors";
 import type { CreatePropertyData, ListPropertiesQuery, PropertyData } from "./validation";
+import { propertyHasHoldingTenancy } from "@/features/tenancies/holding";
 
 export const PAGE_SIZE = 20;
 
@@ -139,6 +140,9 @@ export async function setPropertyArchived(dbx: Database, ctx: OrgContext, proper
         .from(propertyUnits)
         .where(and(eq(propertyUnits.organizationId, ctx.organizationId), eq(propertyUnits.propertyId, propertyId), eq(propertyUnits.status, "occupied")));
       if (occupied > 0) throw new DomainError("This property has occupied units. Move tenants out before archiving it.");
+      if (await propertyHasHoldingTenancy(tx, ctx.organizationId, propertyId)) {
+        throw new DomainError("This property has current or upcoming tenancies. End or cancel them before archiving it.");
+      }
     }
     await tx
       .update(properties)
