@@ -9,11 +9,13 @@ import { getSessionCookie } from "better-auth/cookies";
 export function proxy(request: NextRequest) {
   if (!getSessionCookie(request)) {
     const url = new URL("/sign-in", request.url);
+    const next = request.nextUrl.pathname + request.nextUrl.search;
+    if (next !== "/dashboard") url.searchParams.set("next", next);
     return NextResponse.redirect(url);
   }
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/settings/:path*", "/onboarding/:path*", "/select-organization/:path*"],
+  matcher: ["/dashboard/:path*", "/settings/:path*", "/properties/:path*", "/units/:path*", "/team/:path*", "/onboarding/:path*", "/select-organization/:path*"],
 };

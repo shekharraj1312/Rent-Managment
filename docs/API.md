@@ -29,6 +29,24 @@ Every action returns `ActionResult<T>`:
 |---|---|---|
 | `createOrganizationAction` | `{ organizationName, ownerName, city, state, contactPhone?, contactEmail? }` | Sets the new organization as active |
 | `switchOrganizationAction` | `{ organizationId }` | Requires an active membership. Audited. |
+| `updateOrganizationSettingsAction` | same as create | `settings:update` + `organization:update` |
+| `createPropertyAction` | property fields + `createSingleUnit?` | `property:create`. Duplicate name → `DOMAIN_ERROR` |
+| `updatePropertyAction` | `{ propertyId, ...fields }` | `property:update`; refused while archived |
+| `archivePropertyAction` / `restorePropertyAction` | `{ propertyId }` | `property:archive`; archive refused while a unit is occupied |
+| `setPropertyAssignmentsAction` | `{ propertyId, memberIds[] }` | `member:update`; only active property managers |
+| `createUnitAction` | `{ propertyId, unit: {...} }` | `unit:create`; rupees as text → paise |
+| `updateUnitAction` | `{ unitId, unit: {...} }` | `unit:update` |
+| `setUnitStatusAction` | `{ unitId, status }` | vacant/reserved/maintenance/inactive; never occupied (ADR-018) |
+| `createInvitationAction` | `{ contact, role }` | `invitation:create`. Returns `{ url, emailed, channel, organizationName }`; the URL is shown once |
+| `regenerateInvitationLinkAction` / `revokeInvitationAction` | `{ invitationId }` | Old link stops working |
+| `acceptInvitationAction` | `{ token }` | Signed-in user's verified phone or email must match; sets the organization active |
+| `changeMemberRoleAction` | `{ memberId, role }` | `member:update`; owner rules (below) |
+| `setMemberStatusAction` | `{ memberId, status: active\|suspended }` | `member:update` |
+| `removeMemberAction` | `{ memberId }` | `member:delete`; history kept, assignments removed |
+
+Team rules: nobody changes their own membership; only owners change owners or grant owner; an organization always keeps at least one active owner.
+
+Property managers see and act on **assigned properties only**. Every property and unit query adds an `EXISTS` check on `property_assignments` for them, and an unassigned or foreign ID gives the same not-found or access-denied result as a missing one.
 
 ## `/api/v1`
 

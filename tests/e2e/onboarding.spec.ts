@@ -1,36 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { config } from "dotenv";
-import { Client } from "pg";
+import { clearRateLimits, randomMobile, readOtp } from "./helpers";
 
-config({ path: ".env.local", quiet: true });
-
-/** Reads the latest OTP for a number (works only with OTP_PROVIDER=console, dev DB). */
-async function readOtp(phoneE164: string): Promise<string> {
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
-  await client.connect();
-  try {
-    const { rows } = await client.query<{ value: string }>(
-      "select value from verification where identifier = $1 order by created_at desc limit 1",
-      [`phone-number-otp-${phoneE164}`],
-    );
-    if (!rows[0]) throw new Error("no OTP found");
-    return rows[0].value.split(":")[0]!;
-  } finally {
-    await client.end();
-  }
-}
-
-/** Clears Better Auth's per-IP limiter (every E2E test shares one IP). Dev DB only. */
 test.beforeEach(async () => {
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
-  await client.connect();
-  await client.query("delete from rate_limit");
-  await client.end();
+  await clearRateLimits();
 });
-
-function randomMobile() {
-  return `9${Math.floor(100000000 + Math.random() * 899999999)}`;
-}
 
 test("landlord signs in with WhatsApp OTP, creates an organization and sees the dashboard", async ({ page }) => {
   const mobile = randomMobile();
@@ -64,7 +37,8 @@ test("landlord signs in with WhatsApp OTP, creates an organization and sees the 
 
   // Settings shows what was saved.
   await page.getByRole("link", { name: "Settings" }).click();
-  await expect(page.getByText("Darbhanga, Bihar")).toBeVisible();
+  await expect(page.getByLabel("City")).toHaveValue("Darbhanga");
+  await expect(page.getByLabel("Business or landlord name")).toHaveValue("Mithila Rentals");
   await expect(page.getByText("Your role here: Owner")).toBeVisible();
 
   // Sign out returns to sign-in, and protected pages redirect.
@@ -93,7 +67,8 @@ test("invalid mobile number is rejected before sending", async ({ page }) => {
 test("signed-out users are redirected away from protected pages", async ({ page }) => {
   for (const path of ["/dashboard", "/settings", "/onboarding", "/select-organization"]) {
     await page.goto(path);
-    await expect(page).toHaveURL(/\/sign-in$/);
+    // The proxy remembers where the user was going (validated by safeNextPath).
+    await expect(page).toHaveURL(path === "/dashboard" ? /\/sign-in$/ : new RegExp(`/sign-in\\?next=${encodeURIComponent(path)}$`));
   }
 });
 

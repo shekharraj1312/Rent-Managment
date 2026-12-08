@@ -13,6 +13,7 @@ import { getEmailProvider } from "@/server/integrations/email";
 import { normalizeIndianMobile } from "@/lib/phone";
 import { ac, roles } from "@/server/permissions/roles";
 import { checkAndRecordOtpSend } from "./otp-throttle";
+import { placeholderEmailFor } from "./placeholder";
 
 const e = env();
 
@@ -110,7 +111,7 @@ export const auth = betterAuth({
       // Better Auth requires an email; we use a non-routable placeholder that is
       // never emailed (see isPlaceholderEmail).
       signUpOnVerification: {
-        getTempEmail: (p) => `${p.replace(/\D/g, "")}@phone.rentease.invalid`,
+        getTempEmail: (p) => placeholderEmailFor(p),
         getTempName: () => "",
       },
     }),
@@ -137,6 +138,4 @@ export const auth = betterAuth({
 
 export type Auth = typeof auth;
 
-export function isPlaceholderEmail(email: string | null | undefined): boolean {
-  return !!email && email.endsWith("@phone.rentease.invalid");
-}
+export { isPlaceholderEmail } from "./placeholder";

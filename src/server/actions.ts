@@ -15,6 +15,20 @@ export class DomainError extends Error {
 }
 
 /**
+ * Field errors keyed by the LAST path segment, so nested payloads such as
+ * { unit: { expectedRent } } still map onto the form field "expectedRent".
+ */
+export function toFieldErrors(error: z.ZodError): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const issue of error.issues) {
+    const key = [...issue.path].reverse().find((p) => typeof p === "string") as string | undefined;
+    if (!key) continue;
+    (out[key] ??= []).push(issue.message);
+  }
+  return out;
+}
+
+/**
  * Validates input with Zod and maps every failure to a safe ActionResult.
  * Unexpected errors are logged server-side and never leak stack traces or
  * database details to the browser (manifest §13.2 #14).
@@ -30,7 +44,7 @@ export async function runAction<S extends z.ZodType, T>(
       ok: false,
       code: "VALIDATION_ERROR",
       error: "Please check the highlighted fields.",
-      fieldErrors: z.flattenError(parsed.error).fieldErrors as Record<string, string[]>,
+      fieldErrors: toFieldErrors(parsed.error),
     };
   }
   try {

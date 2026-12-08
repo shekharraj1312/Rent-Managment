@@ -2,13 +2,13 @@
 
 import { headers } from "next/headers";
 import { auth } from "@/server/auth/auth";
-import { requireSession } from "@/server/auth/session";
+import { requireOrgContext, requireSession } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { runAction } from "@/server/actions";
 import { getRequestMeta } from "@/server/request-meta";
 import { resolveOrgContext } from "@/server/permissions/context";
 import { writeAudit } from "@/server/audit/audit";
-import { createOrganization } from "./service";
+import { createOrganization, updateOrganizationSettings } from "./service";
 import { createOrganizationSchema, switchOrganizationSchema } from "./validation";
 
 export async function createOrganizationAction(raw: unknown) {
@@ -37,5 +37,13 @@ export async function switchOrganizationAction(raw: unknown) {
       ...meta,
     });
     return { organizationId };
+  });
+}
+
+export async function updateOrganizationSettingsAction(raw: unknown) {
+  return runAction(createOrganizationSchema, raw, async (input) => {
+    const ctx = await requireOrgContext("settings:update");
+    await updateOrganizationSettings(db, ctx, input, await getRequestMeta());
+    return null;
   });
 }

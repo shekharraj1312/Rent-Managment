@@ -42,3 +42,18 @@ System font stack only, so low-end phones on slow networks don't download fonts 
 
 ## ADR-014 Local services trimmed for M1
 `docker-compose.yml` runs only Postgres. MinIO (R2 stand-in) and the Inngest dev server arrive with the milestones that use them. Email uses the console provider locally instead of Mailpit.
+
+## ADR-015 Our own `member_invitations` table instead of Better Auth's `invitation`
+Better Auth's invitations are email-only, store the invitation ID as the bearer secret, and can't write the membership, assignments and audit event in one transaction. Pilot staff mostly have no email, so `member_invitations` supports **mobile or email**. It stores only a SHA-256 hash of a 256-bit random token, expires after 7 days and is single-use. Acceptance requires the signed-in user's **verified** phone or email to match, so a forwarded link is useless. Links are shared through the landlord's own WhatsApp (`wa.me`, no API cost) or by email. Better Auth's invitation endpoints stay disabled, and its `invitation` table stays unused.
+
+## ADR-016 Property photos and documents deferred to the storage milestone
+The manifest lists property images and documents in §5.2. They need the R2/S3 storage adapter with signed URLs, size and type limits and private buckets, which arrives with renter ID documents. Building it twice would be waste, so property photos and documents ship then.
+
+## ADR-017 TypeScript target ES2022
+BigInt literals (`750050n`) are needed for paise arithmetic. All supported browsers and Node 20+ handle ES2022.
+
+## ADR-018 Unit status `occupied` is owned by tenancies
+Users can set a unit to vacant, reserved, under maintenance or inactive, but never to or from **occupied**. Only starting or ending a tenancy (M3) changes that, so occupancy can't drift from reality. Archiving a property is blocked while any unit is occupied.
+
+## ADR-019 Safe `next` redirect after sign-in
+The proxy adds `?next=<path>` when it bounces a signed-out user, and invitation links use it too. `safeNextPath` accepts only same-origin absolute paths (no `//host`, backslashes, schemes or control characters), so `next` can't become an open redirect. The auth forms read it on the client after hydration, so they stay in the static shell and typed input is never lost.
