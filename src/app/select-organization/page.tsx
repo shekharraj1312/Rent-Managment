@@ -1,0 +1,52 @@
+import { Suspense } from "react";
+import type { Metadata } from "next";
+import { LoadingState } from "@/components/feedback/states";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { requirePageSession } from "@/server/auth/session";
+import { db } from "@/server/db";
+import { listMyOrganizations } from "@/features/organizations/service";
+import { OrganizationList } from "@/features/organizations/organization-list";
+import { isOrgRole, ROLE_LABELS } from "@/server/permissions/roles";
+import { Button } from "@/components/ui/button";
+
+export const metadata: Metadata = { title: "Choose organization" };
+
+/**
+ * Routing hub after sign-in:
+ *  - no organizations      -> onboarding
+ *  - valid active org      -> dashboard (unless ?switch=1)
+ *  - otherwise             -> let the user choose
+ */
+export default function SelectOrganizationPage({ searchParams }: PageProps<"/select-organization">) {
+  return (
+    <main className="mx-auto w-full max-w-lg px-4 py-10">
+      <h1 className="mb-1 text-xl font-semibold">Choose an organization</h1>
+      <p className="text-muted-foreground mb-6 text-sm">You can switch between your organizations at any time.</p>
+      <Suspense fallback={<LoadingState />}>
+        <OrganizationChooser searchParams={searchParams} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function OrganizationChooser({ searchParams }: Pick<PageProps<"/select-organization">, "searchParams">) {
+  const session = await requirePageSession();
+  const { switch: wantsSwitch } = await searchParams;
+  const orgs = await listMyOrganizations(db, session.user.id);
+
+  if (orgs.length === 0) redirect("/onboarding");
+  const active = session.session.activeOrganizationId;
+  if (!wantsSwitch && active && orgs.some((o) => o.id === active)) redirect("/dashboard");
+
+  return (
+    <>
+      <OrganizationList
+        organizations={orgs.map((o) => ({ id: o.id, name: o.name, roleLabel: isOrgRole(o.role) ? ROLE_LABELS[o.role] : o.role }))}
+      />
+      <Button asChild variant="outline" className="mt-6 w-full">
+        <Link href="/onboarding">Create another organization</Link>
+      </Button>
+    </>
+  );
+}

@@ -1,0 +1,47 @@
+# Authentication and multi-tenancy
+
+## Authentication (Better Auth 1.7.30)
+
+| Method | Details |
+|---|---|
+| **Mobile + WhatsApp OTP** (primary) | Phone-number plugin. Only valid Indian mobile numbers in E.164 form are accepted. Codes are 6 digits, expire after 5 minutes and allow 3 attempts. The first successful verification creates the account, with a placeholder email `<digits>@phone.rentease.invalid` that is never emailed. |
+| Email + password (secondary) | Email verification is required. Passwords are at least 8 characters. Resetting a password revokes all other sessions. |
+| Sessions | HTTP-only cookies; secure cookies whenever the base URL is https. Sessions last 30 days and are refreshed daily on use; `freshAge` is 15 minutes. Users can sign out of the current device or all devices. |
+| CSRF | Better Auth's origin check. `BETTER_AUTH_URL` must match the URL the browser uses. |
+
+### OTP delivery and throttling
+
+- `OtpSender` adapter (`src/server/integrations/otp`): `console` for development (refused in staging and production) and `whatsapp` (Meta Cloud API authentication template, **not yet tested against a live account**).
+- Per-number throttle (`otp-throttle.ts`): at most one send every 30 seconds and five per hour. Numbers are stored as HMACs.
+- Per-IP limits from Better Auth stay loose on purpose (30 sends per 10 minutes) because many Indian mobile users share carrier-grade NAT IPs.
+- Email sign-in: 5 attempts per minute. Sign-up and password reset are also limited.
+
+Known limitation: Better Auth stores the OTP in plaintext in `verification.value` until it expires or is used. That is the library's design; the code lives for at most 5 minutes and allows 3 attempts.
+
+## Organizations
+
+- Better Auth's organization plugin provides the `organization`, `member` and `invitation` tables, `activeOrganizationId` on the session, and `set-active`.
+- Organizations are **created only by our service** (`features/organizations/service.ts`). One transaction writes the organization, the owner membership, the settings row and the audit event. Better Auth's create, update, delete, invitation and member-mutation HTTP endpoints are disabled (`disabledPaths`). Invitations return in M2, routed through our services.
+- `member.status` (`invited | active | suspended | removed`) is an extra field. Only `active` grants access.
+
+## Authorization
+
+- Roles and permissions are defined once in `src/server/permissions/roles.ts` with Better Auth's `createAccessControl`. The same definitions feed Better Auth and our `requirePermission`.
+- Roles: `owner`, `admin` (cannot delete the organization), `property_manager` (assignment scoping arrives in M2), `accountant` (financial access, no `renter:read_documents`). Unknown roles grant nothing.
+- Entry points:
+  - `requireOrgContext(permission?)` for Server Actions and Route Handlers
+  - `requirePageOrgContext()` for pages; it redirects
+  - `resolveOrgContext(db, {userId, organizationId}, permission?)`, the pure database function underneath, used directly by tests
+- Users without access get one generic error (`AccessDeniedError`) whether the organization exists or not, so nothing leaks about other organizations.
+- `proxy.ts` only does an optimistic redirect based on the session cookie. It is **not** a security boundary.
+
+## Isolation strategy (APPROACH.md §5)
+
+1. The organization context comes from the server-side session and the membership row. Request input is never trusted for this.
+2. Repositories scoped by organization (from M2) take an `OrgContext`.
+3. Composite `(organization_id, id)` foreign keys on child tables (from M2).
+4. PostgreSQL row-level security as defence in depth (M6).
+
+## Renters
+
+Renters are not organization members. They get access through `renter_user_links` and a claim flow (M5).

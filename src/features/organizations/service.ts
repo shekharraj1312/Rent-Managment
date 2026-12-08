@@ -1,0 +1,92 @@
+import "server-only";
+import { and, asc, eq, sql } from "drizzle-orm";
+import { member, organization, organizationSettings, user } from "@/db/schema";
+import type { Database } from "@/server/db";
+import { writeAudit } from "@/server/audit/audit";
+import { newId } from "@/lib/ids";
+import type { CreateOrganizationData } from "./validation";
+
+export function slugify(name: string): string {
+  const base = name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  const suffix = Math.random().toString(36).slice(2, 8);
+  return `${base || "org"}-${suffix}`;
+}
+
+/**
+ * Creates the organization, the owner membership, settings and the audit
+ * event in ONE transaction. Better Auth's /organization/create endpoint is
+ * disabled so this is the only creation path (docs/DECISIONS.md ADR-006).
+ */
+export async function createOrganization(
+  dbx: Database,
+  args: { userId: string; input: CreateOrganizationData; ipAddress?: string | null; userAgent?: string | null },
+): Promise<{ organizationId: string }> {
+  const { userId, input } = args;
+  return dbx.transaction(async (tx) => {
+    const organizationId = newId();
+    const now = new Date();
+    await tx.insert(organization).values({
+      id: organizationId,
+      name: input.organizationName,
+      slug: slugify(input.organizationName),
+      createdAt: now,
+    });
+    await tx.insert(member).values({
+      id: newId(),
+      organizationId,
+      userId,
+      role: "owner",
+      status: "active",
+      createdAt: now,
+    });
+    await tx.insert(organizationSettings).values({
+      organizationId,
+      ownerName: input.ownerName,
+      city: input.city,
+      state: input.state,
+      contactPhone: input.contactPhone ?? null,
+      contactEmail: input.contactEmail ?? null,
+      updatedByUserId: userId,
+    });
+    // Phone-first sign-ups start with an empty name; fill it from onboarding.
+    await tx
+      .update(user)
+      .set({ name: input.ownerName })
+      .where(and(eq(user.id, userId), sql`coalesce(${user.name}, '') = ''`));
+    await writeAudit(tx, {
+      organizationId,
+      actor: { type: "user", userId },
+      action: "organization.created",
+      entityType: "organization",
+      entityId: organizationId,
+      metadata: { name: input.organizationName, city: input.city, state: input.state },
+      ipAddress: args.ipAddress,
+      userAgent: args.userAgent,
+    });
+    return { organizationId };
+  });
+}
+
+/** Organizations where the user has an ACTIVE membership. */
+export async function listMyOrganizations(dbx: Database, userId: string) {
+  return dbx
+    .select({ id: organization.id, name: organization.name, role: member.role })
+    .from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(and(eq(member.userId, userId), eq(member.status, "active")))
+    .orderBy(asc(organization.name));
+}
+
+export async function getOrganizationSettings(dbx: Database, organizationId: string) {
+  const [row] = await dbx
+    .select()
+    .from(organizationSettings)
+    .where(eq(organizationSettings.organizationId, organizationId))
+    .limit(1);
+  return row ?? null;
+}

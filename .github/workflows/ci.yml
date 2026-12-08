@@ -1,0 +1,45 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rentease
+          POSTGRES_PASSWORD: rentease
+          POSTGRES_DB: rentease_dev
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U rentease" --health-interval 5s --health-retries 10
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgres://rentease:rentease@localhost:5432/rentease_dev
+      DATABASE_URL_DIRECT: postgres://rentease:rentease@localhost:5432/rentease_dev
+      DATABASE_URL_TEST: postgres://rentease:rentease@localhost:5432/rentease_test
+      BETTER_AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+      BETTER_AUTH_URL: http://localhost:3100
+      NEXT_PUBLIC_APP_URL: http://localhost:3100
+      OTP_PROVIDER: console
+      EMAIL_PROVIDER: console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: PGPASSWORD=rentease psql -h localhost -U rentease -d rentease_dev -c "CREATE DATABASE rentease_test"
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm db:migrate
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e

@@ -1,0 +1,19 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { getSessionCookie } from "better-auth/cookies";
+
+/**
+ * OPTIMISTIC redirect only (cookie presence). Real authorization happens in
+ * every page, Server Action and Route Handler via requireSession /
+ * requireOrgContext. Never rely on this file for security.
+ */
+export function proxy(request: NextRequest) {
+  if (!getSessionCookie(request)) {
+    const url = new URL("/sign-in", request.url);
+    return NextResponse.redirect(url);
+  }
+  return NextResponse.next();
+}
+
+export const config = {
+  matcher: ["/dashboard/:path*", "/settings/:path*", "/onboarding/:path*", "/select-organization/:path*"],
+};
