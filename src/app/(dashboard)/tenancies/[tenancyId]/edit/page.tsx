@@ -65,6 +65,7 @@ async function EditTenancy({ params }: Pick<PageProps<"/tenancies/[tenancyId]/ed
             unitId: t.unitId,
             startDate: t.startDate,
             endDate: t.endDate ?? "",
+            billingStartsOn: t.billingStartsOn ?? "",
             rent: rupees(initialTerms?.rentPaise),
             maintenanceCharge: rupees(initialTerms?.maintenanceChargePaise),
             deposit: rupees(t.depositAgreedPaise),

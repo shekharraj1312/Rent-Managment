@@ -25,12 +25,18 @@ export const organizationSettings = pgTable(
     currency: text().notNull().default("INR"),
     financialYearStartMonth: smallint().notNull().default(4),
     isDemo: boolean().notNull().default(false),
+    /** Printed on receipts so renters can claim HRA (optional). */
+    landlordPan: text(),
+    /** Invoices are created this many days before a period starts. */
+    invoiceLeadDays: smallint().notNull().default(5),
     updatedByUserId: uuid().references(() => user.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (t) => [
     check("organization_settings_fy_month_chk", sql`${t.financialYearStartMonth} between 1 and 12`),
     check("organization_settings_currency_chk", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+    check("organization_settings_pan_chk", sql`${t.landlordPan} is null or ${t.landlordPan} ~ '^[A-Z]{5}[0-9]{4}[A-Z]$'`),
+    check("organization_settings_lead_days_chk", sql`${t.invoiceLeadDays} between 0 and 28`),
   ],
 );
 

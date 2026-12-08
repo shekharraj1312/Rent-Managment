@@ -8,8 +8,8 @@ import { runAction } from "@/server/actions";
 import { getRequestMeta } from "@/server/request-meta";
 import { resolveOrgContext } from "@/server/permissions/context";
 import { writeAudit } from "@/server/audit/audit";
-import { createOrganization, updateOrganizationSettings } from "./service";
-import { createOrganizationSchema, switchOrganizationSchema } from "./validation";
+import { createOrganization, updateBillingSettings, updateOrganizationSettings } from "./service";
+import { billingSettingsSchema, createOrganizationSchema, switchOrganizationSchema } from "./validation";
 
 export async function createOrganizationAction(raw: unknown) {
   return runAction(createOrganizationSchema, raw, async (input) => {
@@ -44,6 +44,14 @@ export async function updateOrganizationSettingsAction(raw: unknown) {
   return runAction(createOrganizationSchema, raw, async (input) => {
     const ctx = await requireOrgContext("settings:update");
     await updateOrganizationSettings(db, ctx, input, await getRequestMeta());
+    return null;
+  });
+}
+
+export async function updateBillingSettingsAction(raw: unknown) {
+  return runAction(billingSettingsSchema, raw, async (input) => {
+    const ctx = await requireOrgContext("settings:update");
+    await updateBillingSettings(db, ctx, input, await getRequestMeta());
     return null;
   });
 }

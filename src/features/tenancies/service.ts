@@ -1,6 +1,6 @@
 import "server-only";
 import { and, asc, count, desc, eq, ilike, inArray, lte, ne, or, sql, type SQL } from "drizzle-orm";
-import { properties, propertyUnits, renters, tenancies, tenancyEvents, tenancyRenters, tenancyTermsHistory, user } from "@/db/schema";
+import { properties, propertyUnits, rentInvoices, renters, tenancies, tenancyEvents, tenancyRenters, tenancyTermsHistory, user } from "@/db/schema";
 import type { Database, DbOrTx, Transaction } from "@/server/db";
 import type { OrgContext } from "@/server/permissions/context";
 import { requirePermission } from "@/server/permissions/context";
@@ -11,6 +11,8 @@ import { DomainError } from "@/server/actions";
 import { isExclusionViolation, isUniqueViolation } from "@/server/db/errors";
 import { addDays, daysBetweenInclusive, formatBusinessDate, todayIST, type BusinessDate } from "@/lib/business-dates";
 import { getAccessibleUnit } from "@/features/units/service";
+import { generateInvoicesForTenancy } from "@/features/invoices/ledger";
+import { can } from "@/server/permissions/context";
 import { getAccessibleRenter, insertRenter } from "@/features/renters/service";
 import { renterInputSchema } from "@/features/renters/validation";
 import { CURRENT_STATUSES, DRAFT_STATUSES, HOLDING_STATUSES, PAST_STATUSES, type TenancyStatus } from "./status";
@@ -199,7 +201,47 @@ export async function getTenancyOverview(dbx: DbOrTx, ctx: OrgContext, opts: { t
 /* Internal helpers                                                    */
 /* ------------------------------------------------------------------ */
 
-async function recordEvent(tx: DbOrTx, orgId: string, tenancyId: string, type: string, actorUserId: string | null, data: Record<string, unknown> = {}) {
+/** Rent for a period already invoiced can't change retroactively; adjust the invoice instead. */
+async function refuseIfInvoiced(tx: DbOrTx, organizationId: string, tenancyId: string, effectiveFrom: BusinessDate) {
+  const [hit] = await tx
+    .select({ number: rentInvoices.number, periodStart: rentInvoices.periodStart })
+    .from(rentInvoices)
+    .where(
+      and(
+        eq(rentInvoices.organizationId, organizationId),
+        eq(rentInvoices.tenancyId, tenancyId),
+        eq(rentInvoices.kind, "rent"),
+        ne(rentInvoices.status, "void"),
+        sql`${rentInvoices.periodStart} >= ${effectiveFrom}::date`,
+      ),
+    )
+    .orderBy(desc(rentInvoices.periodStart))
+    .limit(1);
+  if (hit) {
+    throw new DomainError(
+      `Invoice ${hit.number} already bills the period from ${formatBusinessDate(hit.periodStart!)}. Choose a date after that period, or adjust the invoice.`,
+    );
+  }
+}
+
+export async function auditInvoicesGenerated(
+  tx: DbOrTx,
+  organizationId: string,
+  tenancyId: string,
+  created: { id: string; number: string }[],
+  actor: { type: "user"; userId: string } | { type: "system" },
+) {
+  await writeAudit(tx, {
+    organizationId,
+    actor,
+    action: "invoice.generated",
+    entityType: "tenancy",
+    entityId: tenancyId,
+    metadata: { invoiceIds: created.map((c) => c.id), numbers: created.map((c) => c.number) },
+  });
+}
+
+export async function recordTenancyEvent(tx: DbOrTx, orgId: string, tenancyId: string, type: string, actorUserId: string | null, data: Record<string, unknown> = {}) {
   await tx.insert(tenancyEvents).values({ organizationId: orgId, tenancyId, type, actorUserId, data });
 }
 
@@ -245,7 +287,7 @@ async function lockTenancy(tx: Transaction, ctx: OrgContext, tenancyId: string, 
   if (!row) throw new AccessDeniedError("tenancy_not_accessible");
   if (row.status === "scheduled" && row.startDate <= today) {
     await tx.update(tenancies).set({ status: "active" }).where(eq(tenancies.id, row.id));
-    await recordEvent(tx, row.organizationId, row.id, "started", null, { startDate: row.startDate });
+    await recordTenancyEvent(tx, row.organizationId, row.id, "started", null, { startDate: row.startDate });
     await syncUnitOccupancy(tx, row.organizationId, row.unitId, today, null);
     return { ...row, status: "active" as const };
   }
@@ -266,6 +308,7 @@ function termsRow(input: TermsData) {
   return {
     startDate: input.startDate,
     endDate: input.endDate ?? null,
+    billingStartsOn: input.billingStartsOn ?? null,
     billingPeriod: input.billingPeriod,
     firstPeriodRule: input.firstPeriodRule,
     dueDay: input.dueDay,
@@ -347,8 +390,13 @@ async function activateInTx(tx: Transaction, ctx: OrgContext, tenancyId: string,
   await guardOverlap(() =>
     tx.update(tenancies).set({ status, activatedAt: new Date(), activatedByUserId: ctx.userId, updatedByUserId: ctx.userId }).where(eq(tenancies.id, t.id)),
   );
-  await recordEvent(tx, ctx.organizationId, t.id, "activated", ctx.userId, { status });
+  await recordTenancyEvent(tx, ctx.organizationId, t.id, "activated", ctx.userId, { status });
   await syncUnitOccupancy(tx, ctx.organizationId, t.unitId, today, ctx.userId);
+  // Bill straight away: the first invoice exists as soon as the tenancy does (M4).
+  if (can(ctx, "invoice:create")) {
+    const created = await generateInvoicesForTenancy(tx, { ...t, status }, { today, userId: ctx.userId });
+    if (created.length) await auditInvoicesGenerated(tx, ctx.organizationId, t.id, created, { type: "user", userId: ctx.userId });
+  }
   await writeAudit(tx, {
     organizationId: ctx.organizationId,
     actor: { type: "user", userId: ctx.userId },
@@ -399,7 +447,7 @@ export async function createTenancy(dbx: Database, ctx: OrgContext, input: Creat
         reason: "initial",
         createdByUserId: ctx.userId,
       });
-      await recordEvent(tx, ctx.organizationId, tenancyId, "created", ctx.userId);
+      await recordTenancyEvent(tx, ctx.organizationId, tenancyId, "created", ctx.userId);
       await writeAudit(tx, {
         organizationId: ctx.organizationId,
         actor: { type: "user", userId: ctx.userId },
@@ -437,7 +485,7 @@ export async function updateDraft(dbx: Database, ctx: OrgContext, tenancyId: str
       reason: "initial",
       createdByUserId: ctx.userId,
     });
-    await recordEvent(tx, ctx.organizationId, t.id, "draft_updated", ctx.userId);
+    await recordTenancyEvent(tx, ctx.organizationId, t.id, "draft_updated", ctx.userId);
     await writeAudit(tx, {
       organizationId: ctx.organizationId,
       actor: { type: "user", userId: ctx.userId },
@@ -475,7 +523,7 @@ export async function updateTenancyDetails(dbx: Database, ctx: OrgContext, tenan
       .map(([k]) => k);
     if (changed.length === 0) return;
     await tx.update(tenancies).set({ ...row, updatedByUserId: ctx.userId }).where(eq(tenancies.id, t.id));
-    await recordEvent(tx, ctx.organizationId, t.id, "details_updated", ctx.userId, { changedFields: changed });
+    await recordTenancyEvent(tx, ctx.organizationId, t.id, "details_updated", ctx.userId, { changedFields: changed });
     await writeAudit(tx, {
       organizationId: ctx.organizationId,
       actor: { type: "user", userId: ctx.userId },
@@ -521,7 +569,7 @@ export async function giveNotice(
       })
       .where(eq(tenancies.id, t.id));
     const data = { noticeGivenOn: input.noticeGivenOn, moveOutDate: input.moveOutDate, givenBy: input.givenBy, shortNotice: noticeDays < t.noticePeriodDays };
-    await recordEvent(tx, ctx.organizationId, t.id, "notice_given", ctx.userId, data);
+    await recordTenancyEvent(tx, ctx.organizationId, t.id, "notice_given", ctx.userId, data);
     await writeAudit(tx, {
       organizationId: ctx.organizationId,
       actor: { type: "user", userId: ctx.userId },
@@ -551,7 +599,7 @@ export async function withdrawNotice(dbx: Database, ctx: OrgContext, tenancyId: 
         .update(tenancies)
         .set({ status: "active", endDate: t.endDateBeforeNotice, endDateBeforeNotice: null, noticeGivenOn: null, noticeGivenBy: null, updatedByUserId: ctx.userId })
         .where(eq(tenancies.id, t.id));
-      await recordEvent(tx, ctx.organizationId, t.id, "notice_withdrawn", ctx.userId, { restoredEndDate: t.endDateBeforeNotice });
+      await recordTenancyEvent(tx, ctx.organizationId, t.id, "notice_withdrawn", ctx.userId, { restoredEndDate: t.endDateBeforeNotice });
       await writeAudit(tx, {
         organizationId: ctx.organizationId,
         actor: { type: "user", userId: ctx.userId },
@@ -637,6 +685,7 @@ export async function renewTenancy(
       let previousRentPaise: bigint | null = null;
       if (input.newRent !== undefined) {
         const effectiveFrom = input.effectiveFrom ?? (t.endDate ? addDays(t.endDate, 1) : today);
+        await refuseIfInvoiced(tx, t.organizationId, t.id, effectiveFrom);
         ({ previousRentPaise } = await appendTerms(tx, ctx, { ...t, endDate: newEnd }, {
           effectiveFrom,
           rent: input.newRent,
@@ -652,7 +701,7 @@ export async function renewTenancy(
         previousRentPaise: previousRentPaise?.toString() ?? null,
         note: input.note ?? null,
       };
-      await recordEvent(tx, ctx.organizationId, t.id, "renewed", ctx.userId, data);
+      await recordTenancyEvent(tx, ctx.organizationId, t.id, "renewed", ctx.userId, data);
       await writeAudit(tx, {
         organizationId: ctx.organizationId,
         actor: { type: "user", userId: ctx.userId },
@@ -679,10 +728,10 @@ export async function reviseRent(
     if (!["scheduled", "active", "notice_given"].includes(t.status)) {
       throw new DomainError(t.status === "draft" ? "Edit the draft to change its rent." : "This tenancy is closed.");
     }
-    // M4: also refuse an effective date inside an already-invoiced period.
+    await refuseIfInvoiced(tx, t.organizationId, t.id, input.effectiveFrom);
     const { previousRentPaise } = await appendTerms(tx, ctx, t, { ...input, reason: "revision" });
     const data = { effectiveFrom: input.effectiveFrom, rentPaise: input.rent.toString(), previousRentPaise: previousRentPaise.toString(), note: input.note ?? null };
-    await recordEvent(tx, ctx.organizationId, t.id, "rent_revised", ctx.userId, data);
+    await recordTenancyEvent(tx, ctx.organizationId, t.id, "rent_revised", ctx.userId, data);
     await writeAudit(tx, {
       organizationId: ctx.organizationId,
       actor: { type: "user", userId: ctx.userId },
@@ -702,12 +751,24 @@ export async function cancelTenancy(dbx: Database, ctx: OrgContext, input: { ten
   await dbx.transaction(async (tx) => {
     const t = await lockTenancy(tx, ctx, input.tenancyId, today);
     if (!LIVE.includes(t.status)) throw new DomainError("This tenancy is already closed.");
-    // M4: refuse once invoices or payments exist; those tenancies close through move-out.
+    // Once money has moved, a tenancy ends through move-out (ADR-024). Unpaid invoices are voided.
+    const [money] = await tx
+      .select({
+        payments: sql<number>`(select count(*) from payments p where p.tenancy_id = ${t.id} and p.status = 'recorded')::int`,
+        deposit: sql<string>`(select coalesce(sum(d.amount_paise), 0) from deposit_transactions d where d.tenancy_id = ${t.id})`,
+      })
+      .from(sql`(select 1) as one`);
+    if ((money?.payments ?? 0) > 0) throw new DomainError("Payments are recorded on this tenancy. Reverse them first, or end it with Move out.");
+    if (BigInt(money?.deposit ?? "0") > 0n) throw new DomainError("A deposit is held for this tenancy. Refund it first, or end it with Move out.");
+    await tx
+      .update(rentInvoices)
+      .set({ status: "void", voidedAt: new Date(), voidedByUserId: ctx.userId, voidReason: `Tenancy cancelled: ${input.reason}` })
+      .where(and(eq(rentInvoices.organizationId, ctx.organizationId), eq(rentInvoices.tenancyId, t.id), ne(rentInvoices.status, "void")));
     await tx
       .update(tenancies)
       .set({ status: "cancelled", cancelledAt: new Date(), cancelReason: input.reason, updatedByUserId: ctx.userId })
       .where(eq(tenancies.id, t.id));
-    await recordEvent(tx, ctx.organizationId, t.id, "cancelled", ctx.userId, { reason: input.reason, previousStatus: t.status });
+    await recordTenancyEvent(tx, ctx.organizationId, t.id, "cancelled", ctx.userId, { reason: input.reason, previousStatus: t.status });
     await syncUnitOccupancy(tx, ctx.organizationId, t.unitId, today, ctx.userId);
     await writeAudit(tx, {
       organizationId: ctx.organizationId,
@@ -735,7 +796,7 @@ export async function addCoRenter(dbx: Database, ctx: OrgContext, input: { tenan
       if (isUniqueViolation(err, "tenancy_renters_tenancy_renter_uidx")) throw new DomainError("This renter is already on the tenancy.");
       throw err;
     }
-    await recordEvent(tx, ctx.organizationId, t.id, "renter_added", ctx.userId, { renterId });
+    await recordTenancyEvent(tx, ctx.organizationId, t.id, "renter_added", ctx.userId, { renterId });
     await writeAudit(tx, {
       organizationId: ctx.organizationId,
       actor: { type: "user", userId: ctx.userId },
@@ -760,7 +821,7 @@ export async function removeCoRenter(dbx: Database, ctx: OrgContext, input: { te
     if (!link) throw new AccessDeniedError("renter_not_on_tenancy");
     if (link.isPrimary) throw new DomainError("The main renter can't be removed.");
     await tx.delete(tenancyRenters).where(eq(tenancyRenters.id, link.id));
-    await recordEvent(tx, ctx.organizationId, t.id, "renter_removed", ctx.userId, { renterId: input.renterId });
+    await recordTenancyEvent(tx, ctx.organizationId, t.id, "renter_removed", ctx.userId, { renterId: input.renterId });
     await writeAudit(tx, {
       organizationId: ctx.organizationId,
       actor: { type: "user", userId: ctx.userId },
@@ -778,7 +839,7 @@ export async function removeCoRenter(dbx: Database, ctx: OrgContext, input: { te
 /* ------------------------------------------------------------------ */
 
 /**
- * Daily job (wired to Inngest in M4; runnable now with `pnpm jobs:tenancies`):
+ * Part of the daily billing run (Inngest `daily-billing`, or `pnpm jobs:daily`):
  * upcoming tenancies whose start date has arrived become active, and their
  * units become occupied. Idempotent: running it twice changes nothing more.
  */
@@ -797,7 +858,7 @@ export async function advanceTenancyStatuses(dbx: Database, opts: { today?: Busi
       )
       .returning({ id: tenancies.id, organizationId: tenancies.organizationId, unitId: tenancies.unitId, startDate: tenancies.startDate });
     for (const t of started) {
-      await recordEvent(tx, t.organizationId, t.id, "started", null, { startDate: t.startDate });
+      await recordTenancyEvent(tx, t.organizationId, t.id, "started", null, { startDate: t.startDate });
       await syncUnitOccupancy(tx, t.organizationId, t.unitId, today, null);
       await writeAudit(tx, {
         organizationId: t.organizationId,

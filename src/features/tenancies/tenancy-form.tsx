@@ -10,7 +10,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Alert } from "@/components/ui/alert";
 import { Field } from "@/components/forms/field";
 import { firstPeriodPreview } from "@/lib/billing";
-import { addDays, addMonths, formatBusinessDate, isBusinessDate } from "@/lib/business-dates";
+import { addDays, addMonths, formatBusinessDate, isBusinessDate, todayIST } from "@/lib/business-dates";
 import { formatInr, parseRupeesToPaise } from "@/lib/money";
 import { formatIndianMobile } from "@/lib/phone";
 import { cn } from "@/lib/utils";
@@ -176,6 +176,16 @@ export function TenancyForm({
             </Button>
           ))}
         </div>
+        {isBusinessDate(startDate) && startDate < todayIST().slice(0, 8) + "01" && (
+          <Field
+            id="billingStartsOn"
+            label="Start billing from (optional)"
+            hint="This tenancy began earlier. Months before this date won't be invoiced, e.g. the 1st of this month."
+            error={err("billingStartsOn")}
+          >
+            <Input type="date" {...form.register("billingStartsOn")} />
+          </Field>
+        )}
       </fieldset>
 
       <fieldset className="grid gap-4 sm:grid-cols-3">

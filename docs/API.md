@@ -54,10 +54,27 @@ Every action returns `ActionResult<T>`:
 | `reviseRentAction` | `{ tenancyId, effectiveFrom, rent, maintenanceCharge?, note? }` | `tenancy:update`; adds a revision terms row |
 | `cancelTenancyAction` | `{ tenancyId, reason }` | `tenancy:activate`; frees the unit (ADR-024) |
 | `addCoRenterAction` / `removeCoRenterAction` | `{ tenancyId, renter }` / `{ tenancyId, renterId }` | `tenancy:update`; the primary renter can't be removed |
+| `updateBillingSettingsAction` | `{ landlordPan?, invoiceLeadDays }` | `settings:update` |
+| `generateDueInvoicesAction` | `{ tenancyId }` | `invoice:create`; idempotent, returns `{ created }` |
+| `createChargeInvoiceAction` | `{ tenancyId, description, amount, dueDate }` | `invoice:create`; ad-hoc invoice, credit applied |
+| `adjustInvoiceAction` | `{ invoiceId, direction: charge\|credit, amount, description }` | `invoice:create`; adds a signed line, refused on void or below what's paid |
+| `voidInvoiceAction` | `{ invoiceId, reason }` | `invoice:void`; refused once anything is paid |
+| `recordPaymentAction` | `{ tenancyId, invoiceId?, amount, method, paidOn, reference?, notes?, idempotencyKey }` | `payment:record`. Returns `{ paymentId, receiptId, replayed }`; same key → same payment (ADR-035) |
+| `reversePaymentAction` | `{ paymentId, reason }` | `payment:reverse` |
+| `recordDepositAction` | `{ tenancyId, kind: received\|refund\|adjustment_up\|adjustment_down, amount, occurredOn, method?, reference?, note? }` | `deposit:record`; held balance can't go negative |
+| `moveOutPreviewAction` | `{ tenancyId, moveOutDate }` | `tenancy:move_out`; computes the final statement without saving |
+| `moveOutAction` | `{ tenancyId, moveOutDate, deductions[], applyDepositToDues, refundMethod, refundReference?, notes?, handoverComplete: true }` | `tenancy:move_out` (ADR-032) |
 
 Team rules: nobody changes their own membership; only owners change owners or grant owner; an organization always keeps at least one active owner.
 
 Property managers see and act on **assigned properties only** (tenancies included; renters they created or who rent in those properties). Every property and unit query adds an `EXISTS` check on `property_assignments` for them, and an unassigned or foreign ID gives the same not-found or access-denied result as a missing one.
+
+## Route handlers
+
+| Route | Notes |
+|---|---|
+| `GET /api/receipts/{receiptId}/pdf` | Receipt PDF for a signed-in member with `payment:read` in scope; anything else is 404. `Cache-Control: private, no-store` |
+| `/api/inngest` | Inngest endpoint for the `daily-billing` function; requests are signed with `INNGEST_SIGNING_KEY` |
 
 ## `/api/v1`
 

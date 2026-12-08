@@ -9,6 +9,7 @@ export type TenancyFormValues = {
   newRenterEmail: string;
   startDate: string;
   endDate: string;
+  billingStartsOn: string;
   rent: string;
   maintenanceCharge: string;
   deposit: string;
@@ -33,6 +34,7 @@ export const emptyTenancyValues = (defaults: Partial<TenancyFormValues> = {}): T
   newRenterEmail: "",
   startDate: "",
   endDate: "",
+  billingStartsOn: "",
   rent: "",
   maintenanceCharge: "",
   deposit: "",

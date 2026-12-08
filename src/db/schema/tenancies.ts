@@ -117,6 +117,10 @@ export const tenancies = pgTable(
     endDateBeforeNotice: date({ mode: "string" }),
     cancelledAt: timestamp({ withTimezone: true }),
     cancelReason: text(),
+    /** Periods starting before this date are not invoiced (tenancy began before RentEase). M4. */
+    billingStartsOn: date({ mode: "string" }),
+    movedOutOn: date({ mode: "string" }),
+    moveOutNotes: text(),
     ...audit,
   },
   (t) => [
@@ -144,6 +148,7 @@ export const tenancies = pgTable(
     check("tenancies_escalation_every_chk", sql`${t.escalationEveryMonths} is null or ${t.escalationEveryMonths} between 1 and 120`),
     check("tenancies_notice_fields_chk", sql`${t.status} <> 'notice_given' or ${t.noticeGivenOn} is not null`),
     check("tenancies_cancel_chk", sql`(${t.status} = 'cancelled') = (${t.cancelledAt} is not null)`),
+    check("tenancies_moved_out_chk", sql`(${t.status} = 'moved_out') = (${t.movedOutOn} is not null)`),
     // The no-overlap exclusion constraint is in migration 0005 (drizzle can't express it).
   ],
 );

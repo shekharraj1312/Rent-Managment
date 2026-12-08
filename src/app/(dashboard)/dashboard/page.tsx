@@ -8,6 +8,8 @@ import { db } from "@/server/db";
 import { getPortfolioSummary } from "@/features/properties/service";
 import { countRenters } from "@/features/renters/service";
 import { getTenancyOverview } from "@/features/tenancies/service";
+import { getBillingOverview } from "@/features/invoices/service";
+import { formatInr } from "@/lib/money";
 import { LoadingState } from "@/components/feedback/states";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -25,10 +27,11 @@ export default function DashboardPage() {
 
 async function Dashboard() {
   const ctx = await requirePageOrgContext();
-  const [summary, renterCount, overview] = await Promise.all([
+  const [summary, renterCount, overview, billing] = await Promise.all([
     getPortfolioSummary(db, ctx),
     can(ctx, "renter:read") ? countRenters(db, ctx) : Promise.resolve(0),
     can(ctx, "tenancy:read") ? getTenancyOverview(db, ctx) : Promise.resolve(null),
+    can(ctx, "invoice:read") && can(ctx, "payment:read") ? getBillingOverview(db, ctx) : Promise.resolve(null),
   ]);
   const canAddProperty = can(ctx, "property:create");
   // Checklist items light up as later milestones ship their features.
@@ -38,7 +41,7 @@ async function Dashboard() {
     { label: "Add units (rooms, flats or shops)", done: summary.units > 0, href: "/properties" },
     { label: "Add a tenant", done: renterCount > 0, href: can(ctx, "renter:create") ? "/renters/new" : undefined },
     { label: "Start a tenancy and set the rent", done: (overview?.current ?? 0) > 0, href: can(ctx, "tenancy:create") ? "/tenancies/new" : undefined },
-    { label: "Record your first rent payment", done: false, soon: "Milestone 4" },
+    { label: "Record your first rent payment", done: (billing?.paymentCount ?? 0) > 0, href: can(ctx, "payment:record") ? "/invoices" : undefined },
   ];
   const stats = [
     { label: "Properties", value: String(summary.properties) },
@@ -111,6 +114,19 @@ async function Dashboard() {
           </CardContent>
         </Card>
       )}
+      {billing && (
+        <section aria-label="Rent" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <MoneyCard label="To collect" value={formatInr(billing.outstandingPaise)} href="/invoices" />
+          <MoneyCard
+            label={billing.overdueCount ? `Overdue (${billing.overdueCount})` : "Overdue"}
+            value={formatInr(billing.overduePaise)}
+            href="/invoices?view=overdue"
+            tone={billing.overduePaise > 0n ? "danger" : undefined}
+          />
+          <MoneyCard label="Collected this month" value={formatInr(billing.collectedThisMonthPaise)} href="/payments" />
+          <MoneyCard label="Deposits held" value={formatInr(billing.depositsHeldPaise)} />
+        </section>
+      )}
       <section aria-label="Summary" className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {stats.map(({ label, value }) => (
           <Card key={label} className="gap-1 py-4">
@@ -122,5 +138,25 @@ async function Dashboard() {
         ))}
       </section>
     </div>
+  );
+}
+
+function MoneyCard({ label, value, href, tone }: { label: string; value: string; href?: string; tone?: "danger" }) {
+  const body = (
+    <CardContent className="px-4">
+      <p className="text-muted-foreground text-sm">{label}</p>
+      <p className={tone === "danger" ? "text-destructive text-2xl font-semibold tabular-nums" : "text-2xl font-semibold tabular-nums"}>{value}</p>
+    </CardContent>
+  );
+  return (
+    <Card className="gap-1 py-4">
+      {href ? (
+        <Link href={href} className="hover:underline">
+          {body}
+        </Link>
+      ) : (
+        body
+      )}
+    </Card>
   );
 }

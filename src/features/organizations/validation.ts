@@ -34,3 +34,20 @@ export type CreateOrganizationInput = z.input<typeof createOrganizationSchema>;
 export type CreateOrganizationData = z.output<typeof createOrganizationSchema>;
 
 export const switchOrganizationSchema = z.object({ organizationId: z.uuid() });
+
+/** Billing settings (M4): PAN printed on receipts, how early invoices are issued. */
+export const billingSettingsSchema = z.object({
+  landlordPan: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .optional()
+    .transform((v) => v || undefined)
+    .pipe(z.string().regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/, "Enter a valid PAN, like ABCDE1234F").optional()),
+  invoiceLeadDays: z.coerce
+    .number({ error: "Enter a number of days" })
+    .int("Enter whole days")
+    .min(0, "Use 0 to 28 days")
+    .max(28, "Use 0 to 28 days"),
+});
+export type BillingSettingsData = z.output<typeof billingSettingsSchema>;

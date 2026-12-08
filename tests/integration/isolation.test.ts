@@ -277,3 +277,97 @@ describe("property manager scoping for renters and tenancies", () => {
     await t.createTenancy(db, pm, tenancyInput(unit2.unitId, { renterMode: "existing", renterId: own.renterId, activate: true }), opts);
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* Milestone 4: invoices, payments, receipts, deposits, move-out       */
+/* ------------------------------------------------------------------ */
+describe("billing isolation", () => {
+  it("another organization's invoices, payments, receipts and deposits are indistinguishable from missing ones", async () => {
+    const { randomUUID } = await import("node:crypto");
+    const { createProperty } = await import("@/features/properties/service");
+    const { createUnit } = await import("@/features/units/service");
+    const t = await import("@/features/tenancies/service");
+    const inv = await import("@/features/invoices/service");
+    const { listInvoicesQuerySchema } = await import("@/features/invoices/validation");
+    const p = await import("@/features/payments/service");
+    const { listPaymentsQuerySchema, recordPaymentSchema } = await import("@/features/payments/validation");
+    const dep = await import("@/features/deposits/service");
+    const { moveOutSchema, recordDepositSchema } = await import("@/features/deposits/validation");
+    const { orgContext, propertyInput, unitInput, tenancyInput } = await import("../support/factories");
+    const opts = { today: "2027-01-15" };
+    const a = await orgContext(ownerA, orgA);
+    const b = await orgContext(ownerB, orgB);
+
+    const { propertyId } = await createProperty(db, a, propertyInput());
+    const { unitId } = await createUnit(db, a, propertyId, unitInput());
+    const { tenancyId } = await t.createTenancy(db, a, tenancyInput(unitId, { activate: true }), opts);
+    const [invoice] = (await inv.listInvoices(db, a, listInvoicesQuerySchema.parse({ view: "all" }), { ...opts, tenancyId })).rows;
+    const payIn = (ctxTenancy: string) => recordPaymentSchema.parse({ tenancyId: ctxTenancy, amount: "100", method: "cash", paidOn: opts.today, idempotencyKey: randomUUID() });
+    const { paymentId, receiptId } = await p.recordPayment(db, a, payIn(tenancyId), opts);
+    await dep.recordDeposit(db, a, recordDepositSchema.parse({ tenancyId, kind: "received", amount: "1000", method: "cash", occurredOn: opts.today }), opts);
+
+    const denied = (x: Promise<unknown>) => expect(x).rejects.toBeInstanceOf(AccessDeniedError);
+    await denied(inv.getInvoiceDetail(db, b, invoice!.id));
+    await denied(inv.adjustInvoice(db, b, { invoiceId: invoice!.id, direction: "charge", amount: 1n, description: "hostile" }));
+    await denied(inv.voidInvoice(db, b, { invoiceId: invoice!.id, reason: "hostile" }));
+    await denied(inv.generateDueInvoices(db, b, tenancyId, opts));
+    await denied(inv.createChargeInvoice(db, b, { tenancyId, description: "hostile", amount: 1n, dueDate: "2027-02-01" }, opts));
+    await denied(inv.getTenancyAccount(db, b, tenancyId));
+    await denied(p.recordPayment(db, b, payIn(tenancyId), opts));
+    await denied(p.getPaymentDetail(db, b, paymentId));
+    await denied(p.reversePayment(db, b, { paymentId, reason: "hostile" }));
+    await denied(p.getReceipt(db, b, receiptId!));
+    await denied(dep.recordDeposit(db, b, recordDepositSchema.parse({ tenancyId, kind: "received", amount: "1", method: "cash", occurredOn: opts.today }), opts));
+    await denied(dep.listDepositTransactions(db, b, tenancyId));
+    await denied(dep.getMoveOutPreview(db, b, { tenancyId, moveOutDate: opts.today }, opts));
+    await denied(dep.moveOut(db, b, moveOutSchema.parse({ tenancyId, moveOutDate: opts.today, handoverComplete: true }), opts));
+    expect((await inv.listInvoices(db, b, listInvoicesQuerySchema.parse({ view: "all" }), opts)).total).toBe(0);
+    expect((await p.listPayments(db, b, listPaymentsQuerySchema.parse({}))).total).toBe(0);
+    const overview = await inv.getBillingOverview(db, b, opts);
+    expect([overview.outstandingPaise, overview.depositsHeldPaise, overview.collectedThisMonthPaise]).toEqual([0n, 0n, 0n]);
+
+    // A payment ID from org A can't be replayed into org B through the idempotency key either.
+    const key = recordPaymentSchema.parse({ tenancyId, amount: "1", method: "cash", paidOn: opts.today, idempotencyKey: randomUUID() });
+    await p.recordPayment(db, a, key, opts);
+    const bProp = await createProperty(db, b, propertyInput());
+    const bUnit = await createUnit(db, b, bProp.propertyId, unitInput());
+    const bT = await t.createTenancy(db, b, tenancyInput(bUnit.unitId, { activate: true }), opts);
+    const bRes = await p.recordPayment(db, b, { ...key, tenancyId: bT.tenancyId }, opts);
+    expect(bRes.replayed).toBe(false);
+  });
+
+  it("a property manager sees billing only for assigned properties", async () => {
+    const { randomUUID } = await import("node:crypto");
+    const { createProperty, setPropertyAssignments } = await import("@/features/properties/service");
+    const { createUnit } = await import("@/features/units/service");
+    const t = await import("@/features/tenancies/service");
+    const inv = await import("@/features/invoices/service");
+    const { listInvoicesQuerySchema } = await import("@/features/invoices/validation");
+    const p = await import("@/features/payments/service");
+    const { listPaymentsQuerySchema, recordPaymentSchema } = await import("@/features/payments/validation");
+    const { orgContext, propertyInput, unitInput, tenancyInput } = await import("../support/factories");
+    const opts = { today: "2027-01-15" };
+    const owner = await orgContext(ownerA, orgA);
+    const pmUser = (await createTestUser("Billing PM")).id;
+    const pmMember = await addMember(orgA, pmUser, "property_manager");
+    const pm = await orgContext(pmUser, orgA);
+
+    const mine = await createProperty(db, owner, propertyInput());
+    const theirs = await createProperty(db, owner, propertyInput());
+    await setPropertyAssignments(db, owner, mine.propertyId, [pmMember]);
+    const myT = await t.createTenancy(db, owner, tenancyInput((await createUnit(db, owner, mine.propertyId, unitInput())).unitId, { activate: true }), opts);
+    const theirT = await t.createTenancy(db, owner, tenancyInput((await createUnit(db, owner, theirs.propertyId, unitInput())).unitId, { activate: true }), opts);
+    const pay = (tenancyId: string) => recordPaymentSchema.parse({ tenancyId, amount: "100", method: "cash", paidOn: opts.today, idempotencyKey: randomUUID() });
+    const theirPay = await p.recordPayment(db, owner, pay(theirT.tenancyId), opts);
+    await p.recordPayment(db, pm, pay(myT.tenancyId), opts);
+
+    const invs = await inv.listInvoices(db, pm, listInvoicesQuerySchema.parse({ view: "all" }), opts);
+    expect(new Set(invs.rows.map((r) => r.tenancyId))).toEqual(new Set([myT.tenancyId]));
+    expect((await p.listPayments(db, pm, listPaymentsQuerySchema.parse({}))).rows.every((r) => r.tenancyId === myT.tenancyId)).toBe(true);
+    await expect(p.recordPayment(db, pm, pay(theirT.tenancyId), opts)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(p.getPaymentDetail(db, pm, theirPay.paymentId)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(p.getReceipt(db, pm, theirPay.receiptId!)).rejects.toBeInstanceOf(AccessDeniedError);
+    // Property managers can't reverse payments or void invoices (roles.ts).
+    await expect(p.reversePayment(db, pm, { paymentId: theirPay.paymentId, reason: "nope" })).rejects.toBeInstanceOf(AccessDeniedError);
+  });
+});
