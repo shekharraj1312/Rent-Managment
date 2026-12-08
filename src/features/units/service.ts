@@ -10,6 +10,7 @@ import { writeAudit } from "@/server/audit/audit";
 import { DomainError } from "@/server/actions";
 import { isUniqueViolation } from "@/server/db/errors";
 import { getAccessibleProperty } from "@/features/properties/service";
+import { unitHasHoldingTenancy } from "@/features/tenancies/holding";
 import type { ManualUnitStatus } from "./constants";
 import type { ListUnitsQuery, UnitData } from "./validation";
 
@@ -125,6 +126,9 @@ export async function setUnitStatus(dbx: Database, ctx: OrgContext, unitId: stri
       .where(and(eq(propertyUnits.organizationId, ctx.organizationId), eq(propertyUnits.id, unitId)))
       .for("update");
     if (locked?.status === "occupied") throw new DomainError("This unit is occupied. End the tenancy to change its status.");
+    if (await unitHasHoldingTenancy(tx, ctx.organizationId, unitId)) {
+      throw new DomainError("This unit has a current or upcoming tenancy. Cancel or end it before changing the status.");
+    }
     await tx
       .update(propertyUnits)
       .set({ status, updatedByUserId: ctx.userId })
@@ -175,4 +179,23 @@ export async function listUnits(dbx: DbOrTx, ctx: OrgContext, query: ListUnitsQu
     dbx.select({ total: count() }).from(propertyUnits).innerJoin(properties, join).where(where),
   ]);
   return { rows, total: totalRow?.total ?? 0, page: query.page, pageSize: UNIT_PAGE_SIZE };
+}
+
+/** Units that can take a tenancy (active property, not inactive), for pickers. */
+export async function listUnitOptions(dbx: DbOrTx, ctx: OrgContext) {
+  requirePermission(ctx, "unit:read");
+  return dbx
+    .select({
+      id: propertyUnits.id,
+      name: propertyUnits.name,
+      status: propertyUnits.status,
+      expectedRentPaise: propertyUnits.expectedRentPaise,
+      defaultDepositPaise: propertyUnits.defaultDepositPaise,
+      propertyName: properties.name,
+    })
+    .from(propertyUnits)
+    .innerJoin(properties, and(eq(properties.id, propertyUnits.propertyId), eq(properties.organizationId, propertyUnits.organizationId)))
+    .where(scoped(ctx, eq(properties.status, "active"), sql`${propertyUnits.status} <> 'inactive'`))
+    .orderBy(asc(sql`lower(${properties.name})`), asc(sql`lower(${propertyUnits.name})`))
+    .limit(2000);
 }

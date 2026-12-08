@@ -5,6 +5,8 @@ import { createOrganization } from "@/features/organizations/service";
 import { resolveOrgContext } from "@/server/permissions/context";
 import { createPropertySchema, type CreatePropertyData, type CreatePropertyInput } from "@/features/properties/validation";
 import { unitInputSchema, type UnitData, type UnitInput } from "@/features/units/validation";
+import { renterInputSchema, type RenterData, type RenterInput } from "@/features/renters/validation";
+import { createTenancySchema, type CreateTenancyData, type CreateTenancyInput } from "@/features/tenancies/validation";
 
 let seq = 0;
 
@@ -67,4 +69,24 @@ export async function addMember(
   const id = newId();
   await db.insert(member).values({ id, organizationId, userId, role, status, createdAt: new Date() });
   return id;
+}
+
+export function renterInput(overrides: Partial<RenterInput> = {}): RenterData {
+  return renterInputSchema.parse({ fullName: "Sunita Devi", phoneNumber: testPhone().slice(3), ...overrides });
+}
+
+/** Valid create-tenancy input: a new renter, rent ₹7,500, calendar months, due on the 5th. */
+export function tenancyInput(unitId: string, overrides: Partial<CreateTenancyInput> = {}): CreateTenancyData {
+  return createTenancySchema.parse({
+    unitId,
+    startDate: "2027-01-01",
+    rent: "7500",
+    dueDay: "5",
+    graceDays: "3",
+    noticePeriodDays: "30",
+    renterMode: "new",
+    newRenterName: "Sunita Devi",
+    newRenterPhone: testPhone().slice(3),
+    ...overrides,
+  });
 }

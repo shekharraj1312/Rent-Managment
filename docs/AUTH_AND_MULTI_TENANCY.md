@@ -39,9 +39,9 @@ Known limitation: Better Auth stores the OTP in plaintext in `verification.value
 
 1. The organization context comes from the server-side session and the membership row. Request input is never trusted for this.
 2. Organization-scoped services take an `OrgContext` (done in M2).
-3. Composite `(organization_id, id)` foreign keys on child tables (done in M2: units → properties, assignments → properties and members).
+3. Composite `(organization_id, id)` foreign keys on child tables (M2: units → properties, assignments → properties and members; M3: tenancies → units and properties, tenancy renters, terms and events → tenancies and renters).
 4. PostgreSQL row-level security as defence in depth (M6).
 
 ## Renters
 
-Renters are not organization members. They get access through `renter_user_links` and a claim flow (M5).
+Renter records (M3) are organization data, scoped like everything else; property managers see those they created or who rent in their assigned properties (`renterScopeCondition`). Renters themselves are not organization members. They get access through `renter_user_links` and a claim flow (M5).
