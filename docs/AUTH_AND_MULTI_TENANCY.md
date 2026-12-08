@@ -21,13 +21,13 @@ Known limitation: Better Auth stores the OTP in plaintext in `verification.value
 ## Organizations
 
 - Better Auth's organization plugin provides the `organization`, `member` and `invitation` tables, `activeOrganizationId` on the session, and `set-active`.
-- Organizations are **created only by our service** (`features/organizations/service.ts`). One transaction writes the organization, the owner membership, the settings row and the audit event. Better Auth's create, update, delete, invitation and member-mutation HTTP endpoints are disabled (`disabledPaths`). Invitations return in M2, routed through our services.
+- Organizations are **created only by our service** (`features/organizations/service.ts`). One transaction writes the organization, the owner membership, the settings row and the audit event. Better Auth's create, update, delete, invitation and member-mutation HTTP endpoints are disabled (`disabledPaths`). Invitations are our own `member_invitations` (M2, ADR-015): mobile or email, hashed single-use token, 7-day expiry, and acceptance only by the matching verified contact.
 - `member.status` (`invited | active | suspended | removed`) is an extra field. Only `active` grants access.
 
 ## Authorization
 
 - Roles and permissions are defined once in `src/server/permissions/roles.ts` with Better Auth's `createAccessControl`. The same definitions feed Better Auth and our `requirePermission`.
-- Roles: `owner`, `admin` (cannot delete the organization), `property_manager` (assignment scoping arrives in M2), `accountant` (financial access, no `renter:read_documents`). Unknown roles grant nothing.
+- Roles: `owner`, `admin` (cannot delete the organization), `property_manager` (sees only properties assigned in `property_assignments`; enforced in every query by `propertyScopeCondition`), `accountant` (financial access, no `renter:read_documents`). Unknown roles grant nothing.
 - Entry points:
   - `requireOrgContext(permission?)` for Server Actions and Route Handlers
   - `requirePageOrgContext()` for pages; it redirects
@@ -38,8 +38,8 @@ Known limitation: Better Auth stores the OTP in plaintext in `verification.value
 ## Isolation strategy (APPROACH.md §5)
 
 1. The organization context comes from the server-side session and the membership row. Request input is never trusted for this.
-2. Repositories scoped by organization (from M2) take an `OrgContext`.
-3. Composite `(organization_id, id)` foreign keys on child tables (from M2).
+2. Organization-scoped services take an `OrgContext` (done in M2).
+3. Composite `(organization_id, id)` foreign keys on child tables (done in M2: units → properties, assignments → properties and members).
 4. PostgreSQL row-level security as defence in depth (M6).
 
 ## Renters

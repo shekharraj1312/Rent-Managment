@@ -71,3 +71,113 @@ describe("organization context isolation", () => {
     expect((await resolveOrgContext(db, { userId: u, organizationId: orgB })).role).toBe("accountant");
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* Milestone 2: properties, units, assignments, invitations            */
+/* ------------------------------------------------------------------ */
+describe("property and unit isolation", () => {
+  it("another organization's property or unit is indistinguishable from a missing one", async () => {
+    const { createProperty, getAccessibleProperty, updateProperty, setPropertyArchived } = await import("@/features/properties/service");
+    const { createUnit, getAccessibleUnit, setUnitStatus } = await import("@/features/units/service");
+    const { orgContext, propertyInput, unitInput } = await import("../support/factories");
+    const a = await orgContext(ownerA, orgA);
+    const b = await orgContext(ownerB, orgB);
+    const { propertyId } = await createProperty(db, a, propertyInput());
+    const { unitId } = await createUnit(db, a, propertyId, unitInput());
+
+    await expect(getAccessibleProperty(db, b, propertyId)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(updateProperty(db, b, propertyId, propertyInput())).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(setPropertyArchived(db, b, propertyId, true)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(createUnit(db, b, propertyId, unitInput())).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(getAccessibleUnit(db, b, unitId)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(setUnitStatus(db, b, unitId, "maintenance")).rejects.toBeInstanceOf(AccessDeniedError);
+
+    const foreign = await getAccessibleProperty(db, b, propertyId).catch((e: Error) => e.message);
+    const missing = await getAccessibleProperty(db, b, newId()).catch((e: Error) => e.message);
+    expect(foreign).toBe(missing);
+  });
+
+  it("lists never include another organization's rows", async () => {
+    const { createProperty, listProperties } = await import("@/features/properties/service");
+    const { listUnits } = await import("@/features/units/service");
+    const { listPropertiesQuerySchema } = await import("@/features/properties/validation");
+    const { listUnitsQuerySchema } = await import("@/features/units/validation");
+    const { orgContext, propertyInput } = await import("../support/factories");
+    const a = await orgContext(ownerA, orgA);
+    const b = await orgContext(ownerB, orgB);
+    const { propertyId } = await createProperty(db, a, propertyInput({ name: "Only In A", createSingleUnit: true }));
+    const bProps = await listProperties(db, b, listPropertiesQuerySchema.parse({ q: "Only In A" }));
+    expect(bProps.total).toBe(0);
+    // Filtering by a foreign propertyId returns nothing rather than leaking units.
+    const bUnits = await listUnits(db, b, listUnitsQuerySchema.parse({ propertyId }));
+    expect(bUnits.total).toBe(0);
+  });
+
+  it("cannot assign another organization's member to a property", async () => {
+    const { createProperty, setPropertyAssignments } = await import("@/features/properties/service");
+    const { orgContext, propertyInput } = await import("../support/factories");
+    const pm = (await createTestUser("PM in B")).id;
+    const pmMemberInB = await addMember(orgB, pm, "property_manager");
+    const a = await orgContext(ownerA, orgA);
+    const { propertyId } = await createProperty(db, a, propertyInput());
+    await expect(setPropertyAssignments(db, a, propertyId, [pmMemberInB])).rejects.toBeInstanceOf(AccessDeniedError);
+  });
+
+  it("team management cannot reach another organization's members or invitations", async () => {
+    const { changeMemberRole, removeMember, createInvitation, revokeInvitation, regenerateInvitationLink } = await import("@/features/team/service");
+    const { createInvitationSchema } = await import("@/features/team/validation");
+    const { orgContext, testPhone } = await import("../support/factories");
+    const a = await orgContext(ownerA, orgA);
+    const b = await orgContext(ownerB, orgB);
+    const u = (await createTestUser("Member in B")).id;
+    const memberInB = await addMember(orgB, u, "accountant");
+    await expect(changeMemberRole(db, a, memberInB, "admin")).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(removeMember(db, a, memberInB)).rejects.toBeInstanceOf(AccessDeniedError);
+
+    const { invitationId } = await createInvitation(db, b, createInvitationSchema.parse({ contact: testPhone(), role: "accountant" }));
+    await expect(revokeInvitation(db, a, invitationId)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(regenerateInvitationLink(db, a, invitationId)).rejects.toBeInstanceOf(AccessDeniedError);
+  });
+});
+
+describe("property manager scoping", () => {
+  it("sees and edits only assigned properties and their units", async () => {
+    const { createProperty, getAccessibleProperty, listProperties, setPropertyAssignments, updateProperty, getPortfolioSummary } =
+      await import("@/features/properties/service");
+    const { createUnit, getAccessibleUnit, listUnits } = await import("@/features/units/service");
+    const { listPropertiesQuerySchema } = await import("@/features/properties/validation");
+    const { listUnitsQuerySchema } = await import("@/features/units/validation");
+    const { orgContext, propertyInput, unitInput } = await import("../support/factories");
+
+    const owner = await orgContext(ownerA, orgA);
+    const pmUser = (await createTestUser("Scoped PM")).id;
+    const pmMember = await addMember(orgA, pmUser, "property_manager");
+    const pm = await orgContext(pmUser, orgA);
+
+    const assigned = await createProperty(db, owner, propertyInput({ name: "Assigned One" }));
+    const other = await createProperty(db, owner, propertyInput({ name: "Not Assigned" }));
+    const assignedUnit = await createUnit(db, owner, assigned.propertyId, unitInput());
+    const otherUnit = await createUnit(db, owner, other.propertyId, unitInput());
+
+    // Before assignment: nothing.
+    expect((await listProperties(db, pm, listPropertiesQuerySchema.parse({}))).total).toBe(0);
+    expect((await getPortfolioSummary(db, pm)).properties).toBe(0);
+
+    await setPropertyAssignments(db, owner, assigned.propertyId, [pmMember]);
+
+    const list = await listProperties(db, pm, listPropertiesQuerySchema.parse({}));
+    expect(list.rows.map((r) => r.id)).toEqual([assigned.propertyId]);
+    const units = await listUnits(db, pm, listUnitsQuerySchema.parse({}));
+    expect(units.rows.map((r) => r.id)).toEqual([assignedUnit.unitId]);
+
+    await expect(getAccessibleProperty(db, pm, other.propertyId)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(getAccessibleUnit(db, pm, otherUnit.unitId)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(createUnit(db, pm, other.propertyId, unitInput())).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(updateProperty(db, pm, other.propertyId, propertyInput())).rejects.toBeInstanceOf(AccessDeniedError);
+
+    // Allowed on the assigned one; cannot create new properties or change assignments.
+    await createUnit(db, pm, assigned.propertyId, unitInput());
+    await expect(createProperty(db, pm, propertyInput())).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(setPropertyAssignments(db, pm, other.propertyId, [pmMember])).rejects.toBeInstanceOf(AccessDeniedError);
+  });
+});

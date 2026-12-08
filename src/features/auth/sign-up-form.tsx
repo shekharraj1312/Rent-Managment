@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { safeNextPath, withNext } from "@/lib/safe-next";
+import { useNextParam } from "@/lib/use-next-param";
 import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +12,7 @@ import { Alert } from "@/components/ui/alert";
 import { Field } from "@/components/forms/field";
 
 export function SignUpForm() {
+  const next = useNextParam();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -27,7 +30,7 @@ export function SignUpForm() {
       name: name.trim(),
       email: email.trim(),
       password,
-      callbackURL: "/select-organization",
+      callbackURL: safeNextPath(next),
     });
     setPending(false);
     if (res.error) {
@@ -55,7 +58,7 @@ export function SignUpForm() {
         <CardTitle as="h1" className="text-xl">Create account with email</CardTitle>
         <CardDescription>
           Prefer your mobile number?{" "}
-          <Link href="/sign-in" className="text-primary hover:underline">
+          <Link href={withNext("/sign-in", next)} className="text-primary hover:underline">
             Sign in with WhatsApp code
           </Link>
         </CardDescription>
@@ -77,7 +80,7 @@ export function SignUpForm() {
           </Button>
           <p className="text-sm">
             Already have an account?{" "}
-            <Link href="/sign-in" className="text-primary hover:underline">
+            <Link href={withNext("/sign-in", next)} className="text-primary hover:underline">
               Sign in
             </Link>
           </p>

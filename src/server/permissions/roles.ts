@@ -1,5 +1,6 @@
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements } from "better-auth/plugins/organization/access";
+import { ORG_ROLES, ROLE_LABELS, type OrgRole } from "@/lib/roles";
 
 /**
  * Single source of truth for organization roles and permissions.
@@ -85,9 +86,8 @@ export const accountant = ac.newRole({
   report: ["read", "export"],
 });
 
-export const roles = { owner, admin, property_manager, accountant } as const;
-export type OrgRole = keyof typeof roles;
-export const ORG_ROLES = Object.keys(roles) as OrgRole[];
+export const roles = { owner, admin, property_manager, accountant } as const satisfies Record<OrgRole, unknown>;
+export { ORG_ROLES, ROLE_LABELS, type OrgRole };
 
 type Statements = typeof statements;
 export type Permission = {
@@ -95,7 +95,7 @@ export type Permission = {
 }[keyof Statements];
 
 export function isOrgRole(value: string): value is OrgRole {
-  return (ORG_ROLES as string[]).includes(value);
+  return (ORG_ROLES as readonly string[]).includes(value);
 }
 
 /** True when `role` grants `permission`. Unknown roles grant nothing. */
@@ -106,9 +106,3 @@ export function roleHasPermission(role: string, permission: Permission): boolean
   return result.success === true;
 }
 
-export const ROLE_LABELS: Record<OrgRole, string> = {
-  owner: "Owner",
-  admin: "Admin",
-  property_manager: "Property manager",
-  accountant: "Accountant",
-};

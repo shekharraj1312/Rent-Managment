@@ -12,10 +12,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Alert } from "@/components/ui/alert";
 import { Field } from "@/components/forms/field";
 import { cn } from "@/lib/utils";
+import { safeNextPath, withNext } from "@/lib/safe-next";
+import { useNextParam } from "@/lib/use-next-param";
 
 type Mode = "phone" | "email";
 
 export function SignInForm() {
+  const next = useNextParam();
   const [mode, setMode] = useState<Mode>("phone");
   return (
     <Card>
@@ -42,13 +45,13 @@ export function SignInForm() {
             </button>
           ))}
         </div>
-        {mode === "phone" ? <PhoneSignIn /> : <EmailSignIn />}
+        {mode === "phone" ? <PhoneSignIn next={next} /> : <EmailSignIn next={next} />}
       </CardContent>
     </Card>
   );
 }
 
-function PhoneSignIn() {
+function PhoneSignIn({ next }: { next?: string | null }) {
   const router = useRouter();
   const [step, setStep] = useState<"phone" | "code">("phone");
   const [phone, setPhone] = useState("");
@@ -87,7 +90,7 @@ function PhoneSignIn() {
     if (res.error) {
       return setError(res.error.status === 429 ? "Too many attempts. Please wait a few minutes." : "That code is incorrect or has expired.");
     }
-    router.replace("/select-organization");
+    router.replace(safeNextPath(next));
     router.refresh();
   }
 
@@ -143,7 +146,7 @@ function PhoneSignIn() {
   );
 }
 
-function EmailSignIn() {
+function EmailSignIn({ next }: { next?: string | null }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -161,7 +164,7 @@ function EmailSignIn() {
       if (res.error.status === 429) return setError("Too many attempts. Please wait a minute.");
       return setError("Email or password is incorrect.");
     }
-    router.replace("/select-organization");
+    router.replace(safeNextPath(next));
     router.refresh();
   }
 
@@ -181,7 +184,7 @@ function EmailSignIn() {
         <Link href="/forgot-password" className="text-primary hover:underline">
           Forgot password?
         </Link>
-        <Link href="/sign-up" className="text-primary hover:underline">
+        <Link href={withNext("/sign-up", next)} className="text-primary hover:underline">
           Create account
         </Link>
       </div>

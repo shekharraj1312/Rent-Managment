@@ -1,22 +1,38 @@
 "use client";
 
+import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Settings } from "lucide-react";
+import { Building2, DoorOpen, LayoutDashboard, Settings, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // Items are added milestone by milestone (manifest §10.2).
 const items = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/properties", label: "Properties", icon: Building2 },
+  { href: "/units", label: "Units", icon: DoorOpen },
+  { href: "/team", label: "Team", icon: Users },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
+/** Reading the pathname is runtime data on dynamic routes, so the active state streams in under Suspense. */
 export function AppNav() {
-  const pathname = usePathname();
   return (
-    <nav aria-label="Main" className="flex gap-1">
+    <Suspense fallback={<NavLinks pathname={null} />}>
+      <ActiveNav />
+    </Suspense>
+  );
+}
+
+function ActiveNav() {
+  return <NavLinks pathname={usePathname()} />;
+}
+
+function NavLinks({ pathname }: { pathname: string | null }) {
+  return (
+    <nav aria-label="Main" className="flex gap-1 overflow-x-auto">
       {items.map(({ href, label, icon: Icon }) => {
-        const active = pathname === href || pathname.startsWith(`${href}/`);
+        const active = pathname !== null && (pathname === href || pathname.startsWith(`${href}/`));
         return (
           <Link
             key={href}

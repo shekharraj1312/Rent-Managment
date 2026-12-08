@@ -3,6 +3,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { member, organization, organizationSettings, user } from "@/db/schema";
 import type { Database } from "@/server/db";
 import { writeAudit } from "@/server/audit/audit";
+import { requirePermission, type OrgContext } from "@/server/permissions/context";
 import { newId } from "@/lib/ids";
 import type { CreateOrganizationData } from "./validation";
 
@@ -89,4 +90,39 @@ export async function getOrganizationSettings(dbx: Database, organizationId: str
     .where(eq(organizationSettings.organizationId, organizationId))
     .limit(1);
   return row ?? null;
+}
+
+/** Owner/admin: edit organization name and settings (M2). */
+export async function updateOrganizationSettings(
+  dbx: Database,
+  ctx: OrgContext,
+  input: CreateOrganizationData,
+  meta: { ipAddress?: string | null; userAgent?: string | null } = {},
+) {
+  requirePermission(ctx, "settings:update");
+  requirePermission(ctx, "organization:update");
+  await dbx.transaction(async (tx) => {
+    await tx.update(organization).set({ name: input.organizationName }).where(eq(organization.id, ctx.organizationId));
+    const values = {
+      ownerName: input.ownerName,
+      city: input.city,
+      state: input.state,
+      contactPhone: input.contactPhone ?? null,
+      contactEmail: input.contactEmail ?? null,
+      updatedByUserId: ctx.userId,
+    };
+    await tx
+      .insert(organizationSettings)
+      .values({ organizationId: ctx.organizationId, ...values })
+      .onConflictDoUpdate({ target: organizationSettings.organizationId, set: values });
+    await writeAudit(tx, {
+      organizationId: ctx.organizationId,
+      actor: { type: "user", userId: ctx.userId },
+      action: "organization.settings_updated",
+      entityType: "organization",
+      entityId: ctx.organizationId,
+      metadata: { name: input.organizationName, city: input.city, state: input.state },
+      ...meta,
+    });
+  });
 }

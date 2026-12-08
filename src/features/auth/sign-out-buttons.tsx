@@ -7,7 +7,7 @@ import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
 
 /** Only navigates away once the server confirms the session is revoked. */
-export function SignOutButton({ className }: { className?: string }) {
+export function SignOutButton({ className, redirectTo = "/sign-in" }: { className?: string; redirectTo?: string }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   return (
@@ -24,7 +24,7 @@ export function SignOutButton({ className }: { className?: string }) {
           window.alert("Could not sign out. Please check your connection and try again.");
           return;
         }
-        router.replace("/sign-in");
+        router.replace(redirectTo);
         router.refresh();
       }}
     >

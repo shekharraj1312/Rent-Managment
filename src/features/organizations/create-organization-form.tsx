@@ -11,9 +11,18 @@ import { Alert } from "@/components/ui/alert";
 import { Field } from "@/components/forms/field";
 import { INDIAN_STATES } from "@/lib/india";
 import { createOrganizationSchema, type CreateOrganizationInput, type CreateOrganizationData } from "./validation";
-import { createOrganizationAction } from "./actions";
+import { createOrganizationAction, updateOrganizationSettingsAction } from "./actions";
 
-export function CreateOrganizationForm({ defaultOwnerName, defaultPhone }: { defaultOwnerName?: string; defaultPhone?: string }) {
+type Props = {
+  defaultOwnerName?: string;
+  defaultPhone?: string;
+  /** "edit" updates the active organization's settings instead of creating one. */
+  mode?: "create" | "edit";
+  initial?: Partial<CreateOrganizationInput>;
+};
+
+export function CreateOrganizationForm({ defaultOwnerName, defaultPhone, mode = "create", initial }: Props) {
+  const [saved, setSaved] = useState(false);
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
   const form = useForm<CreateOrganizationInput, unknown, CreateOrganizationData>({
@@ -25,14 +34,16 @@ export function CreateOrganizationForm({ defaultOwnerName, defaultPhone }: { def
       state: "Bihar",
       contactPhone: defaultPhone ?? "",
       contactEmail: "",
+      ...initial,
     },
   });
   const { errors, isSubmitting } = form.formState;
 
   const onSubmit = form.handleSubmit(async (values) => {
     setServerError(null);
+    setSaved(false);
     // Server re-validates the raw input; client validation is UX only.
-    const res = await createOrganizationAction(form.getValues());
+    const res = await (mode === "edit" ? updateOrganizationSettingsAction : createOrganizationAction)(form.getValues());
     if (!res.ok) {
       if (res.fieldErrors) {
         for (const [k, msgs] of Object.entries(res.fieldErrors)) {
@@ -42,6 +53,11 @@ export function CreateOrganizationForm({ defaultOwnerName, defaultPhone }: { def
       return setServerError(res.error);
     }
     void values;
+    if (mode === "edit") {
+      setSaved(true);
+      router.refresh();
+      return;
+    }
     router.replace("/dashboard");
     router.refresh();
   });
@@ -49,6 +65,7 @@ export function CreateOrganizationForm({ defaultOwnerName, defaultPhone }: { def
   return (
     <form onSubmit={onSubmit} className="grid gap-4" noValidate>
       {serverError && <Alert variant="destructive">{serverError}</Alert>}
+      {saved && <Alert>Settings saved.</Alert>}
       <Field id="organizationName" label="Business or landlord name" hint="E.g. “Sharma Properties” or your own name." error={errors.organizationName?.message}>
         <Input autoComplete="organization" {...form.register("organizationName")} />
       </Field>
@@ -77,7 +94,7 @@ export function CreateOrganizationForm({ defaultOwnerName, defaultPhone }: { def
       </Field>
       <p className="text-muted-foreground text-sm">Currency: Indian Rupee (₹) · Time zone: India (IST)</p>
       <Button type="submit" disabled={isSubmitting}>
-        {isSubmitting ? "Creating…" : "Create organization"}
+        {mode === "edit" ? (isSubmitting ? "Saving…" : "Save changes") : isSubmitting ? "Creating…" : "Create organization"}
       </Button>
     </form>
   );
