@@ -16,7 +16,7 @@
 
 - lint ✅ · typecheck ✅ · build ✅
 - Vitest: **119/119 passed** (77 unit + 42 integration)
-- Playwright: **12/12 passed** (6 tests × mobile + desktop)
+- Playwright: **14/14 passed** (7 tests × mobile + desktop, including a 320px no-sideways-scroll check)
 
 ## Milestone 1 results (08 Dec 2026)
 

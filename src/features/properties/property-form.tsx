@@ -116,7 +116,7 @@ export function PropertyForm({ mode, propertyId, initial }: { mode: "create" | "
       </fieldset>
 
       {!showMore ? (
-        <Button type="button" variant="link" className="w-fit px-0" onClick={() => setShowMore(true)}>
+        <Button type="button" variant="link" className="h-auto max-w-full justify-start px-0 py-1 text-left whitespace-normal" onClick={() => setShowMore(true)}>
           + More details (owner, description, district, map location)
         </Button>
       ) : (
