@@ -37,12 +37,18 @@ async function OrganizationChooser({ searchParams }: Pick<PageProps<"/select-org
 
   if (orgs.length === 0) redirect(renter ? "/portal" : "/onboarding");
   const active = session.session.activeOrganizationId;
-  if (!wantsSwitch && active && orgs.some((o) => o.id === active)) redirect("/dashboard");
+  // A suspended organization can't be opened, so never auto-redirect into it (that would loop).
+  if (!wantsSwitch && active && orgs.some((o) => o.id === active && !o.suspended)) redirect("/dashboard");
 
   return (
     <>
       <OrganizationList
-        organizations={orgs.map((o) => ({ id: o.id, name: o.name, roleLabel: isOrgRole(o.role) ? ROLE_LABELS[o.role] : o.role }))}
+        organizations={orgs.map((o) => ({
+          id: o.id,
+          name: o.name,
+          roleLabel: isOrgRole(o.role) ? ROLE_LABELS[o.role] : o.role,
+          suspended: o.suspended,
+        }))}
       />
       {renter && (
         <Button asChild variant="secondary" className="mt-6 w-full">

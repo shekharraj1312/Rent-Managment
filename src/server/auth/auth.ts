@@ -3,6 +3,7 @@ import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
+import { admin } from "better-auth/plugins/admin";
 import { organization } from "better-auth/plugins/organization";
 import { phoneNumber } from "better-auth/plugins/phone-number";
 import { db } from "@/server/db";
@@ -16,6 +17,12 @@ import { checkAndRecordOtpSend } from "./otp-throttle";
 import { placeholderEmailFor } from "./placeholder";
 
 const e = env();
+
+const ADMIN_PLUGIN_PATHS = [
+  "set-role", "get-user", "create-user", "update-user", "list-users", "list-user-sessions",
+  "unban-user", "ban-user", "impersonate-user", "stop-impersonating", "revoke-user-session",
+  "revoke-user-sessions", "remove-user", "set-user-password", "has-permission",
+].map((p) => `/admin/${p}`);
 
 export const auth = betterAuth({
   appName: "RentEase",
@@ -75,6 +82,11 @@ export const auth = betterAuth({
     "/organization/create-role",
     "/organization/update-role",
     "/organization/delete-role",
+    // Platform administration runs through src/features/admin (audited,
+    // reason-coded). The plugin is kept only for user.role and ban checks at
+    // sign-in; none of its HTTP endpoints, and no impersonation, are exposed
+    // (ADR-045, manifest §5.13).
+    ...ADMIN_PLUGIN_PATHS,
   ],
   rateLimit: {
     enabled: true,
@@ -131,6 +143,10 @@ export const auth = betterAuth({
           },
         },
       },
+    }),
+    admin({
+      defaultRole: "user",
+      bannedUserMessage: "This account has been suspended. Contact RentEase support.",
     }),
     nextCookies(), // must stay last
   ],

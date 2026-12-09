@@ -21,10 +21,11 @@ cp .env.example .env.local        # then set BETTER_AUTH_SECRET:
 openssl rand -base64 32           # paste the output into BETTER_AUTH_SECRET
 docker compose up -d              # Postgres with rentease_dev + rentease_test
 pnpm db:migrate                   # apply migrations to rentease_dev
+pnpm db:seed                      # optional: demo organization (development only)
 pnpm dev                          # http://localhost:3000
 ```
 
-If you don't use Docker, create a `rentease` role and the `rentease_dev` and `rentease_test` databases yourself, then point the URLs in `.env.local` at them.
+If you don't use Docker, run `scripts/docker-init-test-db.sql` as a Postgres superuser (it creates the `rentease` role and both databases), then point the URLs in `.env.local` at them. The `rentease` role must **not** be a superuser or have `BYPASSRLS`, or row-level security is skipped and the RLS tests fail (ADR-043). If your Docker volume predates M6 (when `rentease` was the container's superuser), recreate it: `docker compose down -v && docker compose up -d`.
 
 ### Signing in locally
 

@@ -3,7 +3,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Building2, DoorOpen, FileSignature, IndianRupee, LayoutDashboard, Receipt, Settings, UserRound, Users, Wallet, Wrench } from "lucide-react";
+import { BarChart3, Building2, DoorOpen, FileSignature, IndianRupee, LayoutDashboard, Receipt, Settings, UserRound, Users, Wallet, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // Items are added milestone by milestone (manifest §10.2).
@@ -17,6 +17,7 @@ const items = [
   { href: "/payments", label: "Payments", icon: IndianRupee },
   { href: "/maintenance", label: "Maintenance", icon: Wrench },
   { href: "/expenses", label: "Expenses", icon: Wallet },
+  { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/team", label: "Team", icon: Users },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;

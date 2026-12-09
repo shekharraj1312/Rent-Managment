@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { creditTransactions, depositTransactions, rentInvoices, tenancies, user } from "@/db/schema";
 import type { Database, DbOrTx, Transaction } from "@/server/db";
@@ -69,7 +70,7 @@ export async function recordDeposit(dbx: Database, ctx: OrgContext, input: Recor
   requirePermission(ctx, "deposit:record");
   const today = opts.today ?? todayIST();
   if (input.occurredOn > today) throw new DomainError("The date can't be in the future.");
-  return dbx.transaction(async (tx) => {
+  return orgTx(dbx, ctx, async (tx) => {
     const t = await lockScopedTenancy(tx, ctx, input.tenancyId);
     if (t.status === "draft" || t.status === "cancelled" || t.status === "pending_approval") throw new DomainError("Activate the tenancy before recording its deposit.");
     const held = await depositHeld(tx, ctx.organizationId, t.id);
@@ -118,7 +119,7 @@ export async function getMoveOutPreview(dbx: Database, ctx: OrgContext, input: {
   const rollback = new Error("preview");
   let preview: Awaited<ReturnType<typeof computeSettlement>> | undefined;
   try {
-    await dbx.transaction(async (tx) => {
+    await orgTx(dbx, ctx, async (tx) => {
       const t = await lockScopedTenancy(tx, ctx, input.tenancyId);
       preview = await computeSettlement(tx, ctx, t, input.moveOutDate, today);
       throw rollback;
@@ -181,7 +182,7 @@ async function computeSettlement(tx: Transaction, ctx: OrgContext, t: typeof ten
 export async function moveOut(dbx: Database, ctx: OrgContext, input: MoveOutData, opts: Opts = {}) {
   requirePermission(ctx, "tenancy:move_out");
   const today = opts.today ?? todayIST();
-  return dbx.transaction(async (tx) => {
+  return orgTx(dbx, ctx, async (tx) => {
     const t = await lockScopedTenancy(tx, ctx, input.tenancyId);
     const s = await computeSettlement(tx, ctx, t, input.moveOutDate, today);
 

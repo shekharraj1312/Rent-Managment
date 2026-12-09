@@ -10,7 +10,7 @@ PostgreSQL 16 accessed through Drizzle ORM. Migrations live in `src/db/migration
 - Every organization-owned table has `organization_id` and indexes that start with it.
 - Financial and history tables use `ON DELETE RESTRICT`.
 
-## Tables (after M5)
+## Tables (after M6)
 
 | Table | Owner | Purpose |
 |---|---|---|
@@ -43,6 +43,10 @@ PostgreSQL 16 accessed through Drizzle ORM. Migrations live in `src/db/migration
 | `maintenance_comments` | RentEase (M5) | Append-only thread: messages, internal notes, status changes (ADR-037) |
 | `expenses` | RentEase (M5) | Money spent per property (optionally unit or maintenance request): category, amount (paise), date, payee, method, reference; void only (ADR-037) |
 | `notifications` | RentEase (M5) | In-app items and emails to one staff user or renter, with delivery status, attempts and idempotency key (ADR-040) |
+| `job_runs` | RentEase (M6) | One row per background job run: job, status, start/finish, summary counts, error (no customer data) |
+| `action_rate_limits` | RentEase (M6) | Fixed-window counters keyed `name:internal-id`, pruned daily (ADR-046) |
+
+M6 also adds `user.role`, `banned`, `ban_reason`, `ban_expires` and `session.impersonated_by` (Better Auth admin plugin, generated; impersonation is disabled), and `organization_settings.suspended_at` / `suspended_reason` (ADR-045).
 
 ## Constraints and indexes added beyond the generated schema
 
@@ -73,6 +77,8 @@ PostgreSQL 16 accessed through Drizzle ORM. Migrations live in `src/db/migration
 | Composite FKs on tickets and expenses `(organization_id, property_id, unit_id)` (M5) | A ticket or expense can't point at another organization's unit, or a unit of another property |
 | `notifications` unique `(organization_id, idempotency_key)`, recipient user XOR renter, email needs an address (M5) | Idempotent reminders and receipts |
 | M5 checks | Ticket title 3–120 chars, resolved/closed timestamps agree with status, renter-raised tickets need a tenancy, renter comments can't be internal; expense amount > 0 and INR, void ⇔ reason and time; reminder days 0–15 (at most 5), overdue interval 1–30, max 0–10 |
+| `0010_row_level_security` (M6) | `app_org_visible(org)` and an `org_isolation` policy, **enabled and forced**, on every RentEase table with `organization_id` (ADR-043) |
+| `organization_settings_suspension_chk`, `user_platform_role_chk` (M6) | Suspended ⇔ reason; platform role is `user` or `admin` |
 | `member_invitations` contact XOR, role check, partial unique pending email and pending phone per org | One live invitation per person |
 
 ## ERD (M5)

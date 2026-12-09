@@ -4,6 +4,8 @@ import { db } from "@/server/db";
 import { logger } from "@/server/logger";
 import { runDailyBilling } from "@/features/invoices/service";
 import { runReminders } from "@/features/notifications/service";
+import { recordJobRun } from "./job-runs";
+import { pruneRateLimits } from "@/server/rate-limit";
 
 /**
  * Durable background jobs (manifest §5.8: never Next.js process memory or
@@ -17,16 +19,21 @@ export const dailyBilling = inngest.createFunction(
   { id: "daily-billing", triggers: [{ cron: "TZ=Asia/Kolkata 0 1 * * *" }], retries: 3, concurrency: { limit: 1 } },
   async ({ step }) => {
     // One step: the work is idempotent, so a retry after a partial run is safe.
-    const result = await step.run("generate-invoices", async () => {
-      const r = await runDailyBilling(db);
-      return { today: r.today, tenancies: r.tenancies, invoices: r.invoices, failed: r.failed, started: r.promoted.started };
-    });
+    const result = await step.run("generate-invoices", () =>
+      recordJobRun(db, "daily-billing", async () => {
+        const r = await runDailyBilling(db);
+        const rateLimitRowsPruned = await pruneRateLimits(db);
+        return { today: r.today, tenancies: r.tenancies, invoices: r.invoices, failed: r.failed, started: r.promoted.started, rateLimitRowsPruned };
+      }),
+    );
     logger.info("daily_billing_done", result);
     // Separate step: a reminder retry never re-runs billing. Idempotent per invoice, kind, channel and day.
-    const reminders = await step.run("send-reminders", async () => {
-      const r = await runReminders(db, { today: result.today });
-      return { queued: r.queued, emailsSent: r.sent, emailsFailed: r.failed };
-    });
+    const reminders = await step.run("send-reminders", () =>
+      recordJobRun(db, "rent-reminders", async () => {
+        const r = await runReminders(db, { today: result.today });
+        return { queued: r.queued, emailsSent: r.sent, failed: r.failed };
+      }),
+    );
     logger.info("daily_reminders_done", reminders);
     if (result.failed > 0) throw new Error(`${result.failed} tenancies failed invoice generation`);
     return { ...result, reminders };

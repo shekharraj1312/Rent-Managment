@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { and, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import {
   creditTransactions,
@@ -213,7 +214,7 @@ export async function recordPayment(dbx: Database, ctx: OrgContext, input: Recor
   const replay = await existingByKey(dbx, ctx.organizationId, input.idempotencyKey);
   if (replay) return { ...replay, replayed: true };
   try {
-    const result = await dbx.transaction(async (tx) => {
+    const result = await orgTx(dbx, ctx, async (tx) => {
       const [t] = await tx
         .select()
         .from(tenancies)
@@ -288,7 +289,7 @@ export async function recordPayment(dbx: Database, ctx: OrgContext, input: Recor
 export async function reversePayment(dbx: Database, ctx: OrgContext, input: { paymentId: string; reason: string }, opts: Opts = {}) {
   requirePermission(ctx, "payment:reverse");
   const today = opts.today ?? todayIST();
-  return dbx.transaction(async (tx) => {
+  return orgTx(dbx, ctx, async (tx) => {
     const [pay] = await tx.select().from(payments).where(scoped(ctx, eq(payments.id, input.paymentId))).limit(1);
     if (!pay) throw new AccessDeniedError("payment_not_accessible");
     await tx.select({ id: tenancies.id }).from(tenancies).where(eq(tenancies.id, pay.tenancyId)).for("update");

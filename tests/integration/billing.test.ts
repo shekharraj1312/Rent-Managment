@@ -198,6 +198,35 @@ describe("payments", () => {
     expect(await db.select().from(payments).where(eq(payments.tenancyId, tenancyId))).toHaveLength(1);
   });
 
+  it("WEBHOOK RETRIES: a gateway event can be stored only once (manifest §13.2 #7)", async () => {
+    // No gateway is integrated in MVP-A; the database already refuses a second
+    // payment for the same (provider, provider_event_id), so a retried webhook
+    // can't duplicate money once one is added.
+    const { tenancyId } = await activeTenancy();
+    const [t] = await db.select({ propertyId: tenancies.propertyId }).from(tenancies).where(eq(tenancies.id, tenancyId));
+    const row = (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) =>
+      tx.insert(payments).values({
+        organizationId: owner.organizationId,
+        propertyId: t!.propertyId,
+        tenancyId,
+        amountPaise: 100000n,
+        method: "payment_gateway",
+        paidOn: TODAY,
+        provider: "razorpay",
+        providerEventId: `evt_${tenancyId}`,
+      });
+    // The second insert fails at once on the unique index (allocation checks are deferred to commit).
+    const err = await db
+      .transaction(async (tx) => {
+        await row(tx);
+        await row(tx);
+      })
+      .catch((e) => e);
+    expect(err.cause?.code ?? err.code).toBe("23505");
+    expect(err.cause?.constraint ?? err.constraint).toBe("payments_provider_event_uq");
+    expect(await db.select().from(payments).where(eq(payments.tenancyId, tenancyId))).toHaveLength(0);
+  });
+
   it("refuses future dates and payments on drafts", async () => {
     const { tenancyId } = await activeTenancy();
     await expect(pay(owner, tenancyId, "100", { paidOn: "2027-01-16" })).rejects.toBeInstanceOf(DomainError);

@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { and, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { properties, propertyUnits, renters, tenancies, tenancyRenters } from "@/db/schema";
 import type { Database, DbOrTx } from "@/server/db";
@@ -91,14 +92,14 @@ export async function insertRenter(tx: DbOrTx, ctx: OrgContext, input: RenterDat
 
 export async function createRenter(dbx: Database, ctx: OrgContext, input: RenterData, meta: Meta = {}) {
   requirePermission(ctx, "renter:create");
-  const renterId = await dbx.transaction((tx) => insertRenter(tx, ctx, input, meta));
+  const renterId = await orgTx(dbx, ctx, (tx) => insertRenter(tx, ctx, input, meta));
   return { renterId };
 }
 
 export async function updateRenter(dbx: Database, ctx: OrgContext, renterId: string, input: RenterData, meta: Meta = {}) {
   requirePermission(ctx, "renter:update");
   try {
-    await dbx.transaction(async (tx) => {
+    await orgTx(dbx, ctx, async (tx) => {
       const before = await getAccessibleRenter(tx, ctx, renterId);
       if (before.status === "archived") throw new DomainError("Restore this renter before editing.");
       const row = toRow(input);
@@ -132,7 +133,7 @@ export async function updateRenter(dbx: Database, ctx: OrgContext, renterId: str
 export async function setRenterArchived(dbx: Database, ctx: OrgContext, renterId: string, archived: boolean, meta: Meta = {}) {
   requirePermission(ctx, "renter:archive");
   try {
-    await dbx.transaction(async (tx) => {
+    await orgTx(dbx, ctx, async (tx) => {
       const r = await getAccessibleRenter(tx, ctx, renterId);
       if ((r.status === "archived") === archived) return;
       if (archived) {

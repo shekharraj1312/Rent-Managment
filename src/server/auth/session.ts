@@ -1,10 +1,10 @@
 import "server-only";
 import { cache } from "react";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { auth } from "./auth";
 import { db } from "@/server/db";
-import { NoActiveOrganizationError, UnauthenticatedError } from "@/server/permissions/errors";
+import { AccessDeniedError, NoActiveOrganizationError, UnauthenticatedError } from "@/server/permissions/errors";
 import { resolveOrgContext, type OrgContext } from "@/server/permissions/context";
 import type { Permission } from "@/server/permissions/roles";
 import { requireRenterLinks, resolveRenterContext, type RenterContext } from "@/server/permissions/renter-context";
@@ -72,4 +72,27 @@ export async function requirePageRenterContext(): Promise<RenterContext> {
   const ctx = await getRenterContext();
   if (!ctx) redirect("/select-organization");
   return ctx;
+}
+
+/** A platform administrator (user.role = 'admin', granted only by `pnpm admin:grant`; ADR-045). */
+export interface PlatformAdminContext {
+  readonly userId: string;
+}
+
+function isPlatformAdmin(session: AppSession): boolean {
+  return session.user.role === "admin" && !session.user.banned;
+}
+
+/** For admin Server Actions: throws unless the signed-in user is a platform admin. */
+export async function requirePlatformAdmin(): Promise<PlatformAdminContext> {
+  const session = await requireSession();
+  if (!isPlatformAdmin(session)) throw new AccessDeniedError("not_platform_admin");
+  return { userId: session.user.id };
+}
+
+/** For /admin pages: a plain 404 for everyone else, so the area is not advertised. */
+export async function requirePagePlatformAdmin(): Promise<PlatformAdminContext> {
+  const session = await requirePageSession();
+  if (!isPlatformAdmin(session)) notFound();
+  return { userId: session.user.id };
 }

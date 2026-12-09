@@ -7,6 +7,7 @@ import { env } from "@/server/env";
 import { runAction } from "@/server/actions";
 import { requireOrgContext, requireSession } from "@/server/auth/session";
 import { getRequestMeta } from "@/server/request-meta";
+import { enforceRateLimit } from "@/server/rate-limit";
 import { getEmailProvider } from "@/server/integrations/email";
 import { logger } from "@/server/logger";
 import type { OrgRole } from "@/server/permissions/roles";
@@ -51,6 +52,7 @@ async function emailInvite(to: string, orgName: string, role: string, url: strin
 export async function createInvitationAction(raw: unknown) {
   return runAction(createInvitationSchema, raw, async (input) => {
     const ctx = await requireOrgContext("invitation:create");
+    await enforceRateLimit(db, "invitation", ctx.organizationId);
     const { token } = await createInvitation(db, ctx, input, await getRequestMeta());
     const url = inviteUrl(token);
     const emailed = input.kind === "email" ? await emailInvite(input.email, ctx.organizationName, input.role, url) : false;
@@ -61,6 +63,7 @@ export async function createInvitationAction(raw: unknown) {
 export async function regenerateInvitationLinkAction(raw: unknown) {
   return runAction(invitationIdSchema, raw, async ({ invitationId }) => {
     const ctx = await requireOrgContext("invitation:create");
+    await enforceRateLimit(db, "invitation", ctx.organizationId);
     const res = await regenerateInvitationLink(db, ctx, invitationId, await getRequestMeta());
     const url = inviteUrl(res.token);
     const emailed = res.email ? await emailInvite(res.email, ctx.organizationName, res.role, url) : false;

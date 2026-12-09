@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { createHash, randomBytes } from "node:crypto";
 import { and, asc, count, desc, eq, sql } from "drizzle-orm";
 import { member, memberInvitations, organization, propertyAssignments, user } from "@/db/schema";
@@ -100,7 +101,7 @@ async function manageMember(
   meta: Meta = {},
 ) {
   requirePermission(ctx, action === "remove" ? "member:delete" : "member:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const { target, activeOwnerCount } = await loadTargetForUpdate(tx, ctx, memberId);
     const problem = checkMemberAction({ actor: { memberId: ctx.memberId, role: ctx.role }, target, action, newRole, activeOwnerCount });
     if (problem) throw new DomainError(problem, "MEMBER_RULE");
@@ -197,7 +198,7 @@ export async function createInvitation(dbx: Database, ctx: OrgContext, input: Cr
   const role = input.role as OrgRole;
   if (!canAssignRole(ctx.role, role)) throw new DomainError("Only an owner can invite another owner.");
   try {
-    return await dbx.transaction(async (tx) => {
+    return await orgTx(dbx, ctx, async (tx) => {
       // Already a member?
       const contactMatch =
         input.kind === "email" ? sql`lower(${user.email}) = ${input.email}` : eq(user.phoneNumber, input.phoneNumber);
@@ -251,7 +252,7 @@ export async function createInvitation(dbx: Database, ctx: OrgContext, input: Cr
 /** Issues a fresh link (old link stops working) and extends the expiry. */
 export async function regenerateInvitationLink(dbx: Database, ctx: OrgContext, invitationId: string, meta: Meta = {}) {
   requirePermission(ctx, "invitation:create");
-  return dbx.transaction(async (tx) => {
+  return orgTx(dbx, ctx, async (tx) => {
     const [inv] = await tx
       .select()
       .from(memberInvitations)
@@ -275,7 +276,7 @@ export async function regenerateInvitationLink(dbx: Database, ctx: OrgContext, i
 
 export async function revokeInvitation(dbx: Database, ctx: OrgContext, invitationId: string, meta: Meta = {}) {
   requirePermission(ctx, "invitation:cancel");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const res = await tx
       .update(memberInvitations)
       .set({ status: "revoked", revokedAt: new Date() })
