@@ -5,7 +5,8 @@ import type { Database } from "@/server/db";
 import { writeAudit } from "@/server/audit/audit";
 import { requirePermission, type OrgContext } from "@/server/permissions/context";
 import { newId } from "@/lib/ids";
-import type { CreateOrganizationData } from "./validation";
+import { DomainError } from "@/server/actions";
+import type { BillingSettingsData, CreateOrganizationData } from "./validation";
 
 export function slugify(name: string): string {
   const base = name
@@ -122,6 +123,33 @@ export async function updateOrganizationSettings(
       entityType: "organization",
       entityId: ctx.organizationId,
       metadata: { name: input.organizationName, city: input.city, state: input.state },
+      ...meta,
+    });
+  });
+}
+
+/** Owner/admin: billing settings (M4). The PAN is shown on receipts, never logged. */
+export async function updateBillingSettings(
+  dbx: Database,
+  ctx: OrgContext,
+  input: BillingSettingsData,
+  meta: { ipAddress?: string | null; userAgent?: string | null } = {},
+) {
+  requirePermission(ctx, "settings:update");
+  await dbx.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(organizationSettings)
+      .set({ landlordPan: input.landlordPan ?? null, invoiceLeadDays: input.invoiceLeadDays, updatedByUserId: ctx.userId })
+      .where(eq(organizationSettings.organizationId, ctx.organizationId))
+      .returning({ id: organizationSettings.organizationId });
+    if (!updated) throw new DomainError("Save the organization details first.");
+    await writeAudit(tx, {
+      organizationId: ctx.organizationId,
+      actor: { type: "user", userId: ctx.userId },
+      action: "organization.billing_settings_updated",
+      entityType: "organization",
+      entityId: ctx.organizationId,
+      metadata: { panSet: Boolean(input.landlordPan), invoiceLeadDays: input.invoiceLeadDays },
       ...meta,
     });
   });

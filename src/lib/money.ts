@@ -48,3 +48,35 @@ export function paiseToInputValue(paise: bigint | null | undefined): string {
   const p = paise % 100n;
   return p === 0n ? r.toString() : `${r}.${p.toString().padStart(2, "0")}`;
 }
+
+const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+function below100(n: number): string {
+  return n < 20 ? ONES[n]! : `${TENS[Math.floor(n / 10)]}${n % 10 ? ` ${ONES[n % 10]}` : ""}`;
+}
+function below1000(n: number): string {
+  const h = Math.floor(n / 100);
+  const r = n % 100;
+  return [h ? `${ONES[h]} Hundred` : "", r ? below100(r) : ""].filter(Boolean).join(" ");
+}
+
+/** Indian-system words for receipts: 750050n -> "Rupees Seven Thousand Five Hundred and Fifty Paise only". */
+export function amountInWords(paise: bigint): string {
+  if (paise < 0n) throw new Error("negative amount");
+  let rupees = paise / 100n;
+  const p = Number(paise % 100n);
+  const parts: string[] = [];
+  const crore = rupees / 10_000_000n;
+  rupees %= 10_000_000n;
+  if (crore > 0n) parts.push(`${crore > 999n ? crore.toString() : below1000(Number(crore))} Crore`);
+  const lakh = Number(rupees / 100_000n);
+  rupees %= 100_000n;
+  if (lakh) parts.push(`${below100(lakh)} Lakh`);
+  const thousand = Number(rupees / 1000n);
+  rupees %= 1000n;
+  if (thousand) parts.push(`${below100(thousand)} Thousand`);
+  if (rupees > 0n) parts.push(below1000(Number(rupees)));
+  const words = parts.join(" ") || "Zero";
+  return `Rupees ${words}${p ? ` and ${below100(p)} Paise` : ""} only`;
+}

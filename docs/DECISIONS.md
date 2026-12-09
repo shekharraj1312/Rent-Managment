@@ -59,7 +59,7 @@ Users can set a unit to vacant, reserved, under maintenance or inactive, but nev
 The proxy adds `?next=<path>` when it bounces a signed-out user, and invitation links use it too. `safeNextPath` accepts only same-origin absolute paths (no `//host`, backslashes, schemes or control characters), so `next` can't become an open redirect. The auth forms read it on the client after hydration, so they stay in the static shell and typed input is never lost.
 
 ## ADR-020 Unit status follows tenancies; "scheduled" means upcoming
-Activating a tenancy sets it to **scheduled** when the start date is in the future and **active** otherwise. `syncUnitOccupancy` then derives the unit's status from its tenancies: a started tenancy makes it **occupied**, an upcoming one only makes it **reserved**, and when none holds it an occupied or reserved unit goes back to **vacant**. Maintenance and inactive are left alone. A daily job (`advanceTenancyStatuses`, run by `pnpm jobs:tenancies` until Inngest arrives in M4) promotes scheduled tenancies whose start date has arrived. Reading or changing a tenancy also promotes it lazily, and screens use `effectiveTenancyStatus`, so the UI is correct even if the job hasn't run. This completes ADR-018.
+Activating a tenancy sets it to **scheduled** when the start date is in the future and **active** otherwise. `syncUnitOccupancy` then derives the unit's status from its tenancies: a started tenancy makes it **occupied**, an upcoming one only makes it **reserved**, and when none holds it an occupied or reserved unit goes back to **vacant**. Maintenance and inactive are left alone. A daily job (`advanceTenancyStatuses`, now part of the daily billing job: Inngest in production, `pnpm jobs:daily` by hand (ADR-034)) promotes scheduled tenancies whose start date has arrived. Reading or changing a tenancy also promotes it lazily, and screens use `effectiveTenancyStatus`, so the UI is correct even if the job hasn't run. This completes ADR-018.
 
 ## ADR-021 Overlapping tenancies are blocked by the database
 A `btree_gist` exclusion constraint (`tenancies_no_overlap_excl`) rejects two tenancies on the same unit whose `[start_date, end_date]` ranges overlap, while either is pending approval, scheduled, active or under notice. Drafts may overlap freely. Activation locks the unit row `FOR UPDATE` and runs a friendly pre-check, so users get a message naming the clashing dates. The constraint is the backstop: a race or a bug that skips the pre-check still fails with `23P01`, which becomes `TENANCY_OVERLAP`. The integration suite proves it with two simultaneous activations (one wins) and a direct insert that bypasses the service.
@@ -75,3 +75,37 @@ Renters store name, mobile (unique per organization among active renters), optio
 
 ## ADR-025 Correlated subqueries name the outer table
 Drizzle 0.45 writes select-list columns unqualified (`"id"`) in single-table queries. Inside a hand-written correlated subquery that silently binds to the subquery's own table, or fails as ambiguous. Subqueries in a SELECT list therefore name the outer table explicitly (`"tenancies"."id"`). WHERE clauses are qualified by Drizzle, so organization and property scoping were never affected. A regression test covers it.
+
+## ADR-026 Billing integrity is enforced by the database
+Invoice lines, payment allocations, credit, deposit transactions and payment reversals are append-only (triggers refuse UPDATE, DELETE and TRUNCATE). Invoices, payments and receipts can't be deleted, and only their status fields may change. Deferred constraint triggers check at commit that an invoice's total equals the sum of its lines and its paid amount equals the sum of its allocations; that a recorded payment is fully accounted for by allocations and advance credit (a reversed one nets to zero); and that a tenancy's credit and deposit balances never go negative. A partial unique index allows one live rent invoice per tenancy and period, which makes generation idempotent even under concurrent runs. Corrections are new rows: adjustment lines, negative allocation twins, void with a reason (migration `0007_billing_integrity`).
+
+## ADR-027 Document numbers per organization, type and financial year
+`document_counters` holds the last number per organization, document type and financial year, incremented with an upsert … RETURNING inside the posting transaction, so numbers are gapless for committed documents and never reused. Format `INV/2026-27/000001` and `RCPT/2026-27/000001`; the year follows the organization's financial-year start month (April by default).
+
+## ADR-028 Overpayment becomes advance credit on the tenancy
+Money is applied to the invoice the user picked, then to the oldest due invoices; any remainder is recorded in a per-tenancy `credit_transactions` ledger as advance. Credit is applied automatically, oldest first, when new invoices are created, and on request. Credit applications are allocations whose source is the credit row rather than a payment, so invoice balances stay one sum. Refunds of credit happen at move-out.
+
+## ADR-029 Invoices are created on activation and daily, with lead days
+Activating a tenancy (or its start date arriving) creates every invoice due so far. After that the daily job creates each period's invoice `invoice_lead_days` before the period starts (default 5, 0–28, per organization). A tenancy entered after the fact can set **Start billing from** so months already settled outside RentEase aren't billed. Rent comes from the terms in force on the period start; partial first and last periods are prorated by days with the calculation shown on the line. Rent changes and renewals effective on or before an already-invoiced period are refused: void or adjust the invoice instead.
+
+## ADR-030 Receipts are frozen snapshots rendered with pdfkit and DejaVu Sans
+Each payment gets one receipt with a jsonb snapshot of what was printed (parties, amount, what it paid, advance), so later edits to names or settings never change an issued receipt. PDFs are drawn server-side with pdfkit (no headless browser in the runtime). PDF's built-in fonts lack the ₹ sign, so DejaVu Sans is bundled (licence alongside) and traced into the build. The PDF route returns 404 for anything outside the caller's scope and is not cached. Receipts for reversed payments are kept and marked cancelled.
+
+## ADR-031 Deposit ledger without a `security_deposits` table
+The agreed deposit stays on `tenancies.deposit_agreed_paise`. Money held is the sum of signed `deposit_transactions` (received, deduction, refund, adjustment); deductions need a note. The planned separate `security_deposits` table (APPROACH §6) is dropped: one deposit per tenancy needs no extra row, and the ledger alone gives the history.
+
+## ADR-032 Move-out settles the account in one transaction
+Move-out: void unpaid invoices for periods after the move-out date, bill up to it (prorating the last period), apply credit, record deductions, apply the deposit to remaining dues as a payment with `method = 'deposit'` and a receipt, refund what's left of deposit and credit, then set `moved_out`, the end date and the unit vacant. A period already billed in full and paid is **not** credited back automatically; the landlord can adjust that invoice first. The preview runs the same code in a rolled-back transaction, so the numbers shown are the numbers saved. Handover confirmation is required.
+
+## ADR-033 Cancelling is refused once money has moved
+A tenancy with any recorded payment or deposit held can't be cancelled; it closes through move-out. Otherwise cancelling voids its unpaid invoices. This completes ADR-024.
+
+## ADR-034 Daily billing job on Inngest
+One Inngest function, `daily-billing`, runs at 01:00 IST: promotes scheduled tenancies, then creates due invoices per tenancy (each in its own transaction, so one failure doesn't stop the rest). `INNGEST_SIGNING_KEY` is required in staging and production. `pnpm jobs:daily` runs the same code by hand (replaces `pnpm jobs:tenancies`). Screens don't depend on the job having run.
+
+## ADR-035 Payments are idempotent and reversed, never edited
+The record-payment form sends a client-generated UUID; a unique `(organization_id, idempotency_key)` makes a retry or double tap return the first payment. A mistaken payment is reversed with a reason: negative allocation twins reopen the invoices, advance it created is taken back (unwinding the newest credit uses first), its receipt is cancelled, and a deposit-funded payment puts the money back in the deposit. Deposit-funded payments are only reversed through that path, not from the payment page.
+
+## ADR-036 Landlord PAN on receipts
+Organizations can store the landlord's PAN (format-checked) to print on receipts, since renters claiming HRA may need it. It is not logged; the audit records only whether it is set. GST and TDS handling are out of scope for MVP-A.
+

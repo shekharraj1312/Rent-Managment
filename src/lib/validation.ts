@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MAX_FORM_PAISE, parseRupeesToPaise } from "@/lib/money";
 import { normalizeIndianMobile } from "@/lib/phone";
+import { isBusinessDate } from "@/lib/business-dates";
 
 /** Trimmed optional text: "" -> undefined. */
 export const optionalText = (max = 500) =>
@@ -126,3 +127,32 @@ export const requiredInt = (opts: { min: number; max: number; label: string }) =
     }
     return n;
   });
+
+/** "YYYY-MM-DD" business dates (no time zone). */
+export const businessDate = (label: string) =>
+  z.string({ error: `Choose the ${label}` }).trim().refine(isBusinessDate, `Choose a valid ${label}`);
+export const optionalBusinessDate = (label: string) =>
+  z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v === "" ? undefined : v))
+    .refine((v) => v === undefined || isBusinessDate(v), `Choose a valid ${label}`);
+
+export const requiredRupees = (label: string) =>
+  z
+    .string({ error: `Enter the ${label}` })
+    .trim()
+    .transform((v, ctx) => {
+      const p = v === "" ? null : parseRupeesToPaise(v);
+      if (p === null || p <= 0n) {
+        ctx.addIssue({ code: "custom", message: `Enter the ${label}, e.g. 7500` });
+        return z.NEVER;
+      }
+      if (p > MAX_FORM_PAISE) {
+        ctx.addIssue({ code: "custom", message: "Amount is too large" });
+        return z.NEVER;
+      }
+      return p;
+    });
+

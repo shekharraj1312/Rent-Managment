@@ -11,6 +11,7 @@ import { SignOutEverywhereButton } from "@/features/auth/sign-out-buttons";
 import { LoadingState, NoAccess } from "@/components/feedback/states";
 import { CreateOrganizationForm } from "@/features/organizations/create-organization-form";
 import { INDIAN_STATES } from "@/lib/india";
+import { BillingSettingsForm } from "@/features/organizations/billing-settings-form";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -73,6 +74,26 @@ async function Settings() {
         </Card>
       ) : (
         <NoAccess what="organization settings" />
+      )}
+      {canRead && settings && (
+        <Card>
+          <CardHeader>
+            <CardTitle as="h2">Billing</CardTitle>
+            <CardDescription>Invoice and receipt numbers restart each financial year.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {can(ctx, "settings:update") ? (
+              <BillingSettingsForm initial={{ landlordPan: settings.landlordPan ?? "", invoiceLeadDays: settings.invoiceLeadDays }} />
+            ) : (
+              <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+                <dt className="text-muted-foreground">Landlord PAN</dt>
+                <dd>{settings.landlordPan ? "On file" : "—"}</dd>
+                <dt className="text-muted-foreground">Invoices created</dt>
+                <dd>{settings.invoiceLeadDays} days before each period</dd>
+              </dl>
+            )}
+          </CardContent>
+        </Card>
       )}
       <Card>
         <CardHeader>

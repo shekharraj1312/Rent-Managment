@@ -1,41 +1,15 @@
 import { z } from "zod";
 import { BILLING_PERIODS, FIRST_PERIOD_RULES } from "@/lib/billing";
-import { isBusinessDate } from "@/lib/business-dates";
-import { MAX_FORM_PAISE, parseRupeesToPaise } from "@/lib/money";
-import { optionalDecimal, optionalEmail, optionalInt, optionalRupees, optionalText, requiredInt } from "@/lib/validation";
+import { businessDate, optionalBusinessDate, optionalDecimal, optionalEmail, optionalInt, optionalRupees, optionalText, requiredInt, requiredRupees } from "@/lib/validation";
+
+export { requiredRupees };
 import { normalizeIndianMobile } from "@/lib/phone";
-
-const businessDate = (label: string) =>
-  z.string({ error: `Choose the ${label}` }).trim().refine(isBusinessDate, `Choose a valid ${label}`);
-const optionalBusinessDate = (label: string) =>
-  z
-    .string()
-    .trim()
-    .optional()
-    .transform((v) => (v === "" ? undefined : v))
-    .refine((v) => v === undefined || isBusinessDate(v), `Choose a valid ${label}`);
-
-export const requiredRupees = (label: string) =>
-  z
-    .string({ error: `Enter the ${label}` })
-    .trim()
-    .transform((v, ctx) => {
-      const p = v === "" ? null : parseRupeesToPaise(v);
-      if (p === null || p <= 0n) {
-        ctx.addIssue({ code: "custom", message: `Enter the ${label}, e.g. 7500` });
-        return z.NEVER;
-      }
-      if (p > MAX_FORM_PAISE) {
-        ctx.addIssue({ code: "custom", message: "Amount is too large" });
-        return z.NEVER;
-      }
-      return p;
-    });
 
 /** Commercial terms shared by create and draft edit (manifest §5.5). */
 const termsFields = {
   startDate: businessDate("start date"),
   endDate: optionalBusinessDate("end date"),
+  billingStartsOn: optionalBusinessDate("billing start date"),
   rent: requiredRupees("monthly rent"),
   maintenanceCharge: optionalRupees,
   deposit: optionalRupees,
@@ -51,8 +25,14 @@ const termsFields = {
   notes: optionalText(2000),
 };
 
-function checkTerms(v: { startDate: string; endDate?: string; escalationPercent?: string; escalationEveryMonths?: number }, ctx: z.RefinementCtx) {
+function checkTerms(
+  v: { startDate: string; endDate?: string; billingStartsOn?: string; escalationPercent?: string; escalationEveryMonths?: number },
+  ctx: z.RefinementCtx,
+) {
   if (v.endDate && v.endDate < v.startDate) ctx.addIssue({ code: "custom", path: ["endDate"], message: "End date must be on or after the start date" });
+  if (v.billingStartsOn && v.billingStartsOn < v.startDate) {
+    ctx.addIssue({ code: "custom", path: ["billingStartsOn"], message: "Billing can't start before the tenancy does" });
+  }
   if (v.escalationPercent && !v.escalationEveryMonths) {
     ctx.addIssue({ code: "custom", path: ["escalationEveryMonths"], message: "Say how often the escalation applies" });
   }

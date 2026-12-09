@@ -1,16 +1,14 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Alert } from "@/components/ui/alert";
 import { Field } from "@/components/forms/field";
-import type { ActionResult } from "@/lib/action-result";
+import { Panel, useAction } from "@/components/forms/action-panel";
 import { formatIndianMobile } from "@/lib/phone";
-import { cn } from "@/lib/utils";
 import {
   activateTenancyAction,
   addCoRenterAction,
@@ -21,47 +19,6 @@ import {
   reviseRentAction,
   withdrawNoticeAction,
 } from "./actions";
-
-type Errors = Record<string, string[] | undefined>;
-
-/** Runs an action, refreshes on success, and exposes the error and field errors. */
-function useAction() {
-  const router = useRouter();
-  const [pending, start] = useTransition();
-  const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Errors>({});
-  function run(fn: () => Promise<ActionResult<unknown>>, onDone?: () => void) {
-    setError(null);
-    setFieldErrors({});
-    start(async () => {
-      const res = await fn();
-      if (!res.ok) {
-        setFieldErrors(res.fieldErrors ?? {});
-        return setError(res.error);
-      }
-      onDone?.();
-      router.refresh();
-    });
-  }
-  return { pending, error, fieldErrors, run, fe: (k: string) => fieldErrors[k]?.[0] };
-}
-
-function Panel({ title, open, onToggle, children, tone }: { title: string; open: boolean; onToggle: () => void; children: React.ReactNode; tone?: "danger" }) {
-  return (
-    <div className={cn("rounded-lg border", open && "bg-accent/30")}>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className={cn("flex w-full items-center justify-between px-3 py-2.5 text-left text-sm font-medium", tone === "danger" && "text-destructive")}
-      >
-        {title}
-        <span aria-hidden>{open ? "−" : "+"}</span>
-      </button>
-      {open && <div className="grid gap-3 border-t px-3 py-3">{children}</div>}
-    </div>
-  );
-}
 
 export function ActivateButton({ tenancyId, futureStart }: { tenancyId: string; futureStart: boolean }) {
   const a = useAction();
@@ -232,7 +189,7 @@ export function TenancyActions({
             <p className="text-muted-foreground text-sm">
               {status === "draft"
                 ? "The draft is kept in history as cancelled."
-                : "Use this only for a tenancy entered by mistake. The unit is released. Tenancies that really ended close through move-out (next milestone)."}
+                : "Use this only for a tenancy entered by mistake. The unit is released. Tenancies that really ended close through Move out."}
             </p>
             <Field id="reason" label="Reason" error={a.fe("reason")}>
               <Input name="reason" id="reason" />

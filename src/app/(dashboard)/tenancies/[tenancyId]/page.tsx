@@ -19,6 +19,8 @@ import { formatInr } from "@/lib/money";
 import { formatDateIN } from "@/lib/dates";
 import { formatBusinessDate, todayIST } from "@/lib/business-dates";
 import { uuidParam } from "@/lib/validation";
+import { Alert } from "@/components/ui/alert";
+import { TenancyMoney } from "./money";
 
 export const metadata: Metadata = { title: "Tenancy" };
 
@@ -35,21 +37,22 @@ const EVENT_LABELS: Record<string, string> = {
   cancelled: "Cancelled",
   renter_added: "Co-renter added",
   renter_removed: "Co-renter removed",
+  moved_out: "Moved out",
 };
 
 const BILLING_LABELS = { calendar_month: "Calendar month (1st to month end)", anniversary: "From the start date each month" } as const;
 const REASON_LABELS = { initial: "Initial", renewal: "Renewal", revision: "Revision" } as const;
 
-export default function TenancyPage({ params }: PageProps<"/tenancies/[tenancyId]">) {
+export default function TenancyPage({ params, searchParams }: PageProps<"/tenancies/[tenancyId]">) {
   return (
     <Suspense fallback={<LoadingState />}>
-      <TenancyDetail params={params} />
+      <TenancyDetail params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function TenancyDetail({ params }: Pick<PageProps<"/tenancies/[tenancyId]">, "params">) {
-  const { tenancyId } = await params;
+async function TenancyDetail({ params, searchParams }: Pick<PageProps<"/tenancies/[tenancyId]">, "params" | "searchParams">) {
+  const [{ tenancyId }, sp] = await Promise.all([params, searchParams]);
   if (!uuidParam.safeParse(tenancyId).success) notFound();
   const ctx = await requirePageOrgContext();
   const detail = await getTenancyDetail(db, ctx, tenancyId).catch(() => null);
@@ -78,9 +81,11 @@ async function TenancyDetail({ params }: Pick<PageProps<"/tenancies/[tenancyId]"
   ];
   if (t.noticeGivenOn) facts.push(["Notice", `Given by ${t.noticeGivenBy === "landlord" ? "landlord" : "renter"} on ${formatBusinessDate(t.noticeGivenOn)}`]);
   if (t.cancelReason) facts.push(["Cancelled", t.cancelReason]);
+  if (t.movedOutOn) facts.push(["Moved out", formatBusinessDate(t.movedOutOn)]);
+  if (t.moveOutNotes) facts.push(["Move-out notes", t.moveOutNotes]);
 
   return (
-    <div className="grid max-w-3xl gap-6">
+    <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] gap-6">
       <PageHeader
         title={primary?.fullName ?? "Tenancy"}
         back={{ href: "/tenancies", label: "Tenancies" }}
@@ -103,6 +108,12 @@ async function TenancyDetail({ params }: Pick<PageProps<"/tenancies/[tenancyId]"
           )
         }
       />
+
+      {sp.movedOut === "1" && t.status === "moved_out" && (
+        <Alert variant="success" role="status">
+          Move-out recorded. The unit is now vacant.
+        </Alert>
+      )}
 
       {isDraft && can(ctx, "tenancy:activate") && (
         <Card>
@@ -139,6 +150,8 @@ async function TenancyDetail({ params }: Pick<PageProps<"/tenancies/[tenancyId]"
           </CardContent>
         </Card>
       )}
+
+      <TenancyMoney ctx={ctx} tenancy={t} today={today} />
 
       <Card>
         <CardHeader>
