@@ -30,6 +30,8 @@ import { formatBusinessDate, todayIST, type BusinessDate } from "@/lib/business-
 import { allocateOldestFirst } from "@/lib/billing";
 import { creditBalance, lockInvoices, lockOpenInvoices, nextDocumentNumber, postAllocation, unreversedAllocations } from "@/features/invoices/ledger";
 import { PAYMENT_METHOD_LABELS, type PaymentMethod } from "@/features/invoices/status";
+import { deliverEmails, notifyRenters, appUrl } from "@/features/notifications/service";
+import { receiptMessage } from "@/features/notifications/templates";
 import type { ListPaymentsQuery, RecordPaymentData } from "./validation";
 
 export const PAYMENT_PAGE_SIZE = 25;
@@ -186,7 +188,7 @@ async function issueReceipt(tx: Transaction, payment: typeof payments.$inferSele
     creditPaise: credit?.amt ?? "0",
     coverage: lines.length === 0 ? "advance" : lines.every((l) => l.status === "paid") ? "full" : "partial",
   };
-  const [r] = await tx.insert(rentReceipts).values({ organizationId: orgId, paymentId: payment.id, number, snapshot }).returning({ id: rentReceipts.id, number: rentReceipts.number });
+  const [r] = await tx.insert(rentReceipts).values({ organizationId: orgId, paymentId: payment.id, number, snapshot }).returning({ id: rentReceipts.id, number: rentReceipts.number, snapshot: rentReceipts.snapshot });
   return r!;
 }
 
@@ -211,7 +213,7 @@ export async function recordPayment(dbx: Database, ctx: OrgContext, input: Recor
   const replay = await existingByKey(dbx, ctx.organizationId, input.idempotencyKey);
   if (replay) return { ...replay, replayed: true };
   try {
-    return await dbx.transaction(async (tx) => {
+    const result = await dbx.transaction(async (tx) => {
       const [t] = await tx
         .select()
         .from(tenancies)
@@ -238,8 +240,36 @@ export async function recordPayment(dbx: Database, ctx: OrgContext, input: Recor
         },
         ...meta(opts),
       });
-      return { paymentId: res.payment.id, receiptId: res.receipt.id, replayed: false };
+      // Tell the renters: in-app in the portal, and the receipt by email (ADR-041).
+      const snap = res.receipt.snapshot;
+      const facts = {
+        organizationName: snap.organizationName,
+        amountPaise: input.amount,
+        receiptNumber: res.receipt.number,
+        paidOn: input.paidOn,
+        unitLabel: `${snap.propertyName} · ${snap.unitName}`,
+      };
+      const portalLink = `/portal/receipts/${res.receipt.id}`;
+      const generic = receiptMessage({ ...facts, renterName: "" });
+      const note = await notifyRenters(tx, {
+        organizationId: ctx.organizationId,
+        tenancyId: t.id,
+        kind: "payment_received",
+        title: generic.title,
+        body: generic.body,
+        portalLink,
+        key: `payment:${res.payment.id}`,
+        createdByUserId: ctx.userId,
+        email: (r) => {
+          const m = receiptMessage({ ...facts, renterName: r.fullName.split(/\s+/)[0] ?? r.fullName }, appUrl(portalLink));
+          return { subject: m.emailSubject, text: m.text };
+        },
+      });
+      return { paymentId: res.payment.id, receiptId: res.receipt.id, replayed: false, emailIds: note.emailIds };
     });
+    // Email after commit, so a slow or failing provider never blocks recording the payment.
+    await deliverEmails(dbx, { ids: result.emailIds });
+    return { paymentId: result.paymentId, receiptId: result.receiptId, replayed: false };
   } catch (err) {
     // Two submits of the same form raced: the loser returns the winner's payment.
     if (isUniqueViolation(err, "payments_org_idempotency_uq")) {

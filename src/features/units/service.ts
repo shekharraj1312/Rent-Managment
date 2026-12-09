@@ -191,6 +191,7 @@ export async function listUnitOptions(dbx: DbOrTx, ctx: OrgContext) {
       status: propertyUnits.status,
       expectedRentPaise: propertyUnits.expectedRentPaise,
       defaultDepositPaise: propertyUnits.defaultDepositPaise,
+      propertyId: propertyUnits.propertyId,
       propertyName: properties.name,
     })
     .from(propertyUnits)

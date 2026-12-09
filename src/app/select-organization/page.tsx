@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { LoadingState } from "@/components/feedback/states";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { requirePageSession } from "@/server/auth/session";
+import { getRenterContext, requirePageSession } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { listMyOrganizations } from "@/features/organizations/service";
 import { OrganizationList } from "@/features/organizations/organization-list";
@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "Choose organization" };
 
 /**
  * Routing hub after sign-in:
- *  - no organizations      -> onboarding
+ *  - no organizations      -> renter portal if they rent through RentEase, else onboarding
  *  - valid active org      -> dashboard (unless ?switch=1)
  *  - otherwise             -> let the user choose
  */
@@ -33,9 +33,9 @@ export default function SelectOrganizationPage({ searchParams }: PageProps<"/sel
 async function OrganizationChooser({ searchParams }: Pick<PageProps<"/select-organization">, "searchParams">) {
   const session = await requirePageSession();
   const { switch: wantsSwitch } = await searchParams;
-  const orgs = await listMyOrganizations(db, session.user.id);
+  const [orgs, renter] = await Promise.all([listMyOrganizations(db, session.user.id), getRenterContext()]);
 
-  if (orgs.length === 0) redirect("/onboarding");
+  if (orgs.length === 0) redirect(renter ? "/portal" : "/onboarding");
   const active = session.session.activeOrganizationId;
   if (!wantsSwitch && active && orgs.some((o) => o.id === active)) redirect("/dashboard");
 
@@ -44,6 +44,11 @@ async function OrganizationChooser({ searchParams }: Pick<PageProps<"/select-org
       <OrganizationList
         organizations={orgs.map((o) => ({ id: o.id, name: o.name, roleLabel: isOrgRole(o.role) ? ROLE_LABELS[o.role] : o.role }))}
       />
+      {renter && (
+        <Button asChild variant="secondary" className="mt-6 w-full">
+          <Link href="/portal">My rentals</Link>
+        </Button>
+      )}
       <Button asChild variant="outline" className="mt-6 w-full">
         <Link href="/onboarding">Create another organization</Link>
       </Button>

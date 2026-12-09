@@ -51,3 +51,16 @@ export const billingSettingsSchema = z.object({
     .max(28, "Use 0 to 28 days"),
 });
 export type BillingSettingsData = z.output<typeof billingSettingsSchema>;
+
+/** Reminder settings (M5, ADR-039): when automatic rent reminders go out. */
+export const REMINDER_DAY_OPTIONS = [7, 5, 3, 2, 1, 0] as const;
+export const reminderSettingsSchema = z.object({
+  remindersEnabled: z.boolean(),
+  reminderDaysBefore: z
+    .array(z.coerce.number().int().min(0).max(15))
+    .max(5, "Choose at most 5 days")
+    .transform((v) => [...new Set(v)].sort((a, b) => b - a)),
+  overdueReminderEveryDays: z.coerce.number({ error: "Enter a number of days" }).int("Enter whole days").min(1, "Use 1 to 30 days").max(30, "Use 1 to 30 days"),
+  overdueReminderMax: z.coerce.number({ error: "Enter a number" }).int("Enter a whole number").min(0, "Use 0 to 10").max(10, "Use 0 to 10"),
+});
+export type ReminderSettingsData = z.output<typeof reminderSettingsSchema>;

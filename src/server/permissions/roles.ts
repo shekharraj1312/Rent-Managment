@@ -23,6 +23,7 @@ export const statements = {
   expense: ["read", "create", "update"],
   maintenance: ["read", "create", "update"],
   report: ["read", "export"],
+  notification: ["read", "send"],
 } as const;
 
 export const ac = createAccessControl(statements);
@@ -38,6 +39,7 @@ const allBusiness = {
   expense: ["read", "create", "update"],
   maintenance: ["read", "create", "update"],
   report: ["read", "export"],
+  notification: ["read", "send"],
 } as const;
 
 export const owner = ac.newRole({
@@ -71,6 +73,7 @@ export const property_manager = ac.newRole({
   expense: ["read", "create"],
   maintenance: ["read", "create", "update"],
   report: ["read"],
+  notification: ["read", "send"],
 });
 
 /** Accountant: financial data only; no identity documents. */
@@ -84,6 +87,7 @@ export const accountant = ac.newRole({
   deposit: ["read", "record"],
   expense: ["read", "create", "update"],
   report: ["read", "export"],
+  notification: ["read", "send"],
 });
 
 export const roles = { owner, admin, property_manager, accountant } as const satisfies Record<OrgRole, unknown>;

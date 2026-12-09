@@ -10,6 +10,9 @@ import { countRenters } from "@/features/renters/service";
 import { getTenancyOverview } from "@/features/tenancies/service";
 import { getBillingOverview } from "@/features/invoices/service";
 import { formatInr } from "@/lib/money";
+import { sumExpenses } from "@/features/expenses/service";
+import { countActiveTickets } from "@/features/maintenance/service";
+import { todayIST } from "@/lib/business-dates";
 import { LoadingState } from "@/components/feedback/states";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -27,11 +30,14 @@ export default function DashboardPage() {
 
 async function Dashboard() {
   const ctx = await requirePageOrgContext();
-  const [summary, renterCount, overview, billing] = await Promise.all([
+  const today = todayIST();
+  const [summary, renterCount, overview, billing, expensesThisMonth, tickets] = await Promise.all([
     getPortfolioSummary(db, ctx),
     can(ctx, "renter:read") ? countRenters(db, ctx) : Promise.resolve(0),
     can(ctx, "tenancy:read") ? getTenancyOverview(db, ctx) : Promise.resolve(null),
-    can(ctx, "invoice:read") && can(ctx, "payment:read") ? getBillingOverview(db, ctx) : Promise.resolve(null),
+    can(ctx, "invoice:read") && can(ctx, "payment:read") ? getBillingOverview(db, ctx, { today }) : Promise.resolve(null),
+    can(ctx, "expense:read") ? sumExpenses(db, ctx, `${today.slice(0, 8)}01`, today) : Promise.resolve(null),
+    can(ctx, "maintenance:read") ? countActiveTickets(db, ctx) : Promise.resolve(null),
   ]);
   const canAddProperty = can(ctx, "property:create");
   // Checklist items light up as later milestones ship their features.
@@ -125,6 +131,27 @@ async function Dashboard() {
           />
           <MoneyCard label="Collected this month" value={formatInr(billing.collectedThisMonthPaise)} href="/payments" />
           <MoneyCard label="Deposits held" value={formatInr(billing.depositsHeldPaise)} />
+        </section>
+      )}
+      {(billing || expensesThisMonth !== null || tickets) && (
+        <section aria-label="This month" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {billing && <MoneyCard label="Rent due this month" value={formatInr(billing.billedThisMonthPaise)} href="/invoices?view=all" />}
+          {expensesThisMonth !== null && <MoneyCard label="Expenses this month" value={formatInr(expensesThisMonth)} href="/expenses" />}
+          {billing && expensesThisMonth !== null && (
+            <MoneyCard
+              label="Net this month"
+              value={formatInr(billing.collectedThisMonthPaise - expensesThisMonth)}
+              tone={billing.collectedThisMonthPaise < expensesThisMonth ? "danger" : undefined}
+            />
+          )}
+          {tickets && (
+            <MoneyCard
+              label={tickets.urgent ? `Maintenance (${tickets.urgent} urgent)` : "Open maintenance"}
+              value={String(tickets.active)}
+              href="/maintenance"
+              tone={tickets.urgent ? "danger" : undefined}
+            />
+          )}
         </section>
       )}
       <section aria-label="Summary" className="grid grid-cols-2 gap-3 md:grid-cols-4">

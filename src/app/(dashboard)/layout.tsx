@@ -1,11 +1,13 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { requirePageOrgContext } from "@/server/auth/session";
+import { getRenterContext, requirePageOrgContext } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { listMyOrganizations } from "@/features/organizations/service";
 import { OrgSwitcher } from "@/components/layout/org-switcher";
 import { AppNav } from "@/components/layout/app-nav";
 import { SignOutButton } from "@/features/auth/sign-out-buttons";
+import { countStaffUnread } from "@/features/notifications/service";
+import { NotificationBell } from "@/components/layout/notification-bell";
 
 /**
  * Static header shell renders instantly; the organization switcher streams in.
@@ -26,7 +28,10 @@ export default function DashboardLayout({ children }: LayoutProps<"/">) {
           <Suspense fallback={<span className="bg-muted h-5 w-32 animate-pulse rounded" />}>
             <CurrentOrganization />
           </Suspense>
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-1">
+            <Suspense fallback={null}>
+              <HeaderExtras />
+            </Suspense>
             <SignOutButton />
           </div>
         </div>
@@ -43,4 +48,20 @@ async function CurrentOrganization() {
   const ctx = await requirePageOrgContext();
   const orgs = await listMyOrganizations(db, ctx.userId);
   return <OrgSwitcher current={ctx.organizationId} organizations={orgs} />;
+}
+
+/** Notification bell, plus a link to the renter portal for people who also rent. */
+async function HeaderExtras() {
+  const ctx = await requirePageOrgContext();
+  const [unread, renter] = await Promise.all([countStaffUnread(db, ctx), getRenterContext()]);
+  return (
+    <>
+      {renter && (
+        <Link href="/portal" className="text-muted-foreground hover:text-foreground hidden px-2 text-sm sm:inline">
+          My rentals
+        </Link>
+      )}
+      <NotificationBell href="/notifications" unread={unread} />
+    </>
+  );
 }

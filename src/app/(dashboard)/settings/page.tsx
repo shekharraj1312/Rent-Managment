@@ -12,6 +12,7 @@ import { LoadingState, NoAccess } from "@/components/feedback/states";
 import { CreateOrganizationForm } from "@/features/organizations/create-organization-form";
 import { INDIAN_STATES } from "@/lib/india";
 import { BillingSettingsForm } from "@/features/organizations/billing-settings-form";
+import { ReminderSettingsForm } from "@/features/organizations/reminder-settings-form";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -92,6 +93,24 @@ async function Settings() {
                 <dd>{settings.invoiceLeadDays} days before each period</dd>
               </dl>
             )}
+          </CardContent>
+        </Card>
+      )}
+      {canRead && settings && can(ctx, "settings:update") && (
+        <Card>
+          <CardHeader>
+            <CardTitle as="h2">Rent reminders</CardTitle>
+            <CardDescription>Automatic reminders for unpaid invoices, sent each morning.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ReminderSettingsForm
+              initial={{
+                remindersEnabled: settings.remindersEnabled,
+                reminderDaysBefore: settings.reminderDaysBefore,
+                overdueReminderEveryDays: settings.overdueReminderEveryDays,
+                overdueReminderMax: settings.overdueReminderMax,
+              }}
+            />
           </CardContent>
         </Card>
       )}

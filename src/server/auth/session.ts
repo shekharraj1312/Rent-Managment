@@ -7,6 +7,7 @@ import { db } from "@/server/db";
 import { NoActiveOrganizationError, UnauthenticatedError } from "@/server/permissions/errors";
 import { resolveOrgContext, type OrgContext } from "@/server/permissions/context";
 import type { Permission } from "@/server/permissions/roles";
+import { requireRenterLinks, resolveRenterContext, type RenterContext } from "@/server/permissions/renter-context";
 
 /** Session for the current request (memoised per request). */
 export const getSession = cache(async () => {
@@ -51,4 +52,24 @@ export async function requirePageOrgContext(): Promise<OrgContext> {
   } catch {
     redirect("/select-organization");
   }
+}
+
+/** For portal Server Actions / Route Handlers: the signed-in renter's links, or throws. */
+export async function requireRenterContext(): Promise<RenterContext> {
+  const session = await requireSession();
+  return requireRenterLinks(await resolveRenterContext(db, session.user.id));
+}
+
+/** Memoised per request: the renter links of the signed-in user (null if none). */
+export const getRenterContext = cache(async (): Promise<RenterContext | null> => {
+  const session = await getSession();
+  return session ? resolveRenterContext(db, session.user.id) : null;
+});
+
+/** For portal pages: sign-in, or the organization hub when this login has no rentals. */
+export async function requirePageRenterContext(): Promise<RenterContext> {
+  await requirePageSession();
+  const ctx = await getRenterContext();
+  if (!ctx) redirect("/select-organization");
+  return ctx;
 }
