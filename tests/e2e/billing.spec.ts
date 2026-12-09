@@ -40,7 +40,8 @@ test("activation bills rent, a partial then a full payment issue receipts with a
   await expect(page.getByRole("link", { name: /Anita Devi · INV\/.*000001/ })).toBeVisible();
   await page.getByRole("link", { name: /Anita Devi · INV\/.*000001/ }).click();
   await expect(page.getByRole("heading", { name: /Invoice INV\// })).toBeVisible();
-  await expect(page.getByText("Unpaid", { exact: true }).filter({ visible: true }).last()).toBeVisible();
+  // Due on the 5th with 3 grace days: from the 9th of the month the same invoice reads "Overdue".
+  await expect(page.getByText(/^(Unpaid|Overdue)$/).filter({ visible: true }).last()).toBeVisible();
 
   // Partial payment against this invoice.
   await page.getByRole("link", { name: "Record payment" }).click();
@@ -64,7 +65,7 @@ test("activation bills rent, a partial then a full payment issue receipts with a
   // Pay the rest from the tenancy page.
   await page.goto("/invoices?view=all");
   await page.getByRole("link", { name: /Anita Devi · INV\/.*000001/ }).click();
-  await expect(page.getByText("Partly paid", { exact: true }).filter({ visible: true }).last()).toBeVisible();
+  await expect(page.getByText(/^(Partly paid|Overdue)$/).filter({ visible: true }).last()).toBeVisible();
   await page.getByRole("link", { name: "Record payment" }).click();
   await page.getByLabel("Amount received (₹)").fill("4000");
   await page.getByRole("button", { name: "Record payment" }).click();
