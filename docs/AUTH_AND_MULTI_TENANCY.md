@@ -40,7 +40,19 @@ Known limitation: Better Auth stores the OTP in plaintext in `verification.value
 1. The organization context comes from the server-side session and the membership row. Request input is never trusted for this.
 2. Organization-scoped services take an `OrgContext` (done in M2).
 3. Composite `(organization_id, id)` foreign keys on child tables (M2: units → properties, assignments → properties and members; M3: tenancies → units and properties, tenancy renters, terms and events → tenancies and renters; M4: invoices, lines, payments, allocations, credit, receipts and deposit transactions → tenancies, invoices and payments in the same organization; M5: maintenance tickets and expenses → units of the same property, comments → tickets, portal links and invitations → renters).
-4. PostgreSQL row-level security as defence in depth (M6).
+4. PostgreSQL row-level security as defence in depth (M6, ADR-043).
+   - Every RentEase table with `organization_id` has a forced `org_isolation` policy.
+   - Staff write paths run in `orgTx(dbx, ctx, fn)`, which sets the transaction-local `app.organization_id`. Inside it, other organizations' rows are invisible and writes into them fail.
+   - Without the setting (system jobs, sign-in, portal, reads outside a transaction) the policy allows the row, and the application filters apply alone.
+   - The runtime database role must not be a superuser or have `BYPASSRLS` (see DEPLOYMENT.md).
+5. Suspended organizations (M6): `resolveOrgContext` refuses an organization that a platform admin has suspended. Its members are sent to the organization chooser, which shows it as suspended.
+
+## Platform administration (M6)
+
+- A platform admin is a user with `user.role = 'admin'`. The role is set only by `pnpm admin:grant <mobile> [--revoke]`, which is audited.
+- `requirePlatformAdmin()` (actions) and `requirePagePlatformAdmin()` (pages) guard the `/admin` area. Everyone else gets a plain 404.
+- Admins see counts, statuses and masked identifiers, never customer records. Suspending or reactivating an organization or a login needs a reason and is audited as `platform_admin` (ADR-045).
+- Better Auth's admin endpoints, including impersonation, are disabled. Its sign-in hook blocks suspended logins, and suspending a login deletes its sessions.
 
 ## Billing records
 

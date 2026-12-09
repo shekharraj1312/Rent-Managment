@@ -5,6 +5,7 @@ import { db } from "@/server/db";
 import { runAction } from "@/server/actions";
 import { requireOrgContext, requireRenterContext, requireSession } from "@/server/auth/session";
 import { getRequestMeta } from "@/server/request-meta";
+import { enforceRateLimit } from "@/server/rate-limit";
 import { appUrl } from "@/features/notifications/service";
 import { portalInviteMessage } from "@/features/notifications/templates";
 import { claimPortalInvitation, createPortalInvitation, revokePortalAccess } from "./invitations";
@@ -18,6 +19,7 @@ import { claimPortalSchema, portalContactSchema, renterIdSchema } from "./valida
 export async function invitePortalAction(raw: unknown) {
   return runAction(renterIdSchema, raw, async ({ renterId }) => {
     const ctx = await requireOrgContext("renter:update");
+    await enforceRateLimit(db, "invitation", ctx.organizationId);
     const inv = await createPortalInvitation(db, ctx, renterId, await getRequestMeta());
     const url = appUrl(`/claim/${inv.token}`);
     return {
@@ -40,6 +42,7 @@ export async function revokePortalAction(raw: unknown) {
 export async function claimPortalAction(raw: unknown) {
   return runAction(claimPortalSchema, raw, async ({ token }) => {
     const session = await requireSession();
+    await enforceRateLimit(db, "portalClaim", session.user.id);
     await claimPortalInvitation(db, { userId: session.user.id, token, ...(await getRequestMeta()) });
     return null;
   });

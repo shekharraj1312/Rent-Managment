@@ -6,7 +6,7 @@ import { Building2, ChevronRight } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { switchOrganizationAction } from "./actions";
 
-export function OrganizationList({ organizations }: { organizations: { id: string; name: string; roleLabel: string }[] }) {
+export function OrganizationList({ organizations }: { organizations: { id: string; name: string; roleLabel: string; suspended?: boolean }[] }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -29,14 +29,16 @@ export function OrganizationList({ organizations }: { organizations: { id: strin
           <li key={o.id}>
             <button
               type="button"
-              disabled={pending}
+              disabled={pending || o.suspended}
               onClick={() => choose(o.id)}
               className="hover:bg-accent flex w-full items-center gap-3 px-4 py-3 text-left disabled:opacity-60"
             >
               <Building2 className="text-primary size-5" aria-hidden />
               <span className="flex-1">
                 <span className="block font-medium">{o.name}</span>
-                <span className="text-muted-foreground block text-sm">{o.roleLabel}</span>
+                <span className="text-muted-foreground block text-sm">
+                  {o.suspended ? "Suspended. Contact RentEase support." : o.roleLabel}
+                </span>
               </span>
               <ChevronRight className="text-muted-foreground size-4" aria-hidden />
             </button>

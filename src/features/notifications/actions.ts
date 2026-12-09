@@ -5,11 +5,13 @@ import { db } from "@/server/db";
 import { runAction } from "@/server/actions";
 import { requireOrgContext } from "@/server/auth/session";
 import { getRequestMeta } from "@/server/request-meta";
+import { enforceRateLimit } from "@/server/rate-limit";
 import { markStaffRead, retryFailedEmails, sendManualReminder } from "./service";
 
 export async function sendReminderAction(raw: unknown) {
   return runAction(z.object({ invoiceId: z.uuid() }), raw, async ({ invoiceId }) => {
     const ctx = await requireOrgContext("notification:send");
+    await enforceRateLimit(db, "manualReminder", ctx.organizationId);
     return sendManualReminder(db, ctx, invoiceId, await getRequestMeta());
   });
 }

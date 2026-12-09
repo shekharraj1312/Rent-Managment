@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { and, asc, count, eq, ilike, or, sql, type SQL } from "drizzle-orm";
 import { properties, propertyUnits } from "@/db/schema";
 import type { Database, DbOrTx } from "@/server/db";
@@ -54,7 +55,7 @@ export async function getAccessibleUnit(dbx: DbOrTx, ctx: OrgContext, unitId: st
 export async function createUnit(dbx: Database, ctx: OrgContext, propertyId: string, input: UnitData, meta: Meta = {}) {
   requirePermission(ctx, "unit:create");
   try {
-    return await dbx.transaction(async (tx) => {
+    return await orgTx(dbx, ctx, async (tx) => {
       const property = await getAccessibleProperty(tx, ctx, propertyId);
       if (property.status === "archived") throw new DomainError("This property is archived. Restore it before adding units.");
       const [created] = await tx
@@ -81,7 +82,7 @@ export async function createUnit(dbx: Database, ctx: OrgContext, propertyId: str
 export async function updateUnit(dbx: Database, ctx: OrgContext, unitId: string, input: UnitData, meta: Meta = {}) {
   requirePermission(ctx, "unit:update");
   try {
-    await dbx.transaction(async (tx) => {
+    await orgTx(dbx, ctx, async (tx) => {
       const { unit, property } = await getAccessibleUnit(tx, ctx, unitId);
       if (property.status === "archived") throw new DomainError("This property is archived. Restore it before editing units.");
       const next = toRow(input);
@@ -114,7 +115,7 @@ export async function updateUnit(dbx: Database, ctx: OrgContext, unitId: string,
  */
 export async function setUnitStatus(dbx: Database, ctx: OrgContext, unitId: string, status: ManualUnitStatus, meta: Meta = {}) {
   requirePermission(ctx, status === "inactive" ? "unit:archive" : "unit:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const { unit, property } = await getAccessibleUnit(tx, ctx, unitId);
     if (unit.status === status) return;
     if (unit.status === "occupied") throw new DomainError("This unit is occupied. End the tenancy to change its status.");

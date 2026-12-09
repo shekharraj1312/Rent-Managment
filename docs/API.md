@@ -15,6 +15,8 @@ These endpoints are mounted by `src/app/api/auth/[...all]/route.ts`. The app use
 
 These are **disabled**, because our own services handle them: `/organization/create`, `update`, `delete`, `invite-member`, `accept-invitation`, `reject-invitation`, `cancel-invitation`, `add-member`, `remove-member`, `update-member-role`, `leave`, and the role-CRUD endpoints.
 
+Every **admin plugin** endpoint (`/api/auth/admin/*`, including impersonation) is also disabled: the plugin only supplies `user.role` and the sign-in check for suspended logins (ADR-045).
+
 ## Server Actions (UI mutations)
 
 Every action returns `ActionResult<T>`:
@@ -85,12 +87,32 @@ Renter portal actions resolve the caller's renter links from the session (never 
 
 Property managers see and act on **assigned properties only** (tenancies included; renters they created or who rent in those properties). Every property and unit query adds an `EXISTS` check on `property_assignments` for them, and an unassigned or foreign ID gives the same not-found or access-denied result as a missing one.
 
+M6 actions:
+
+| Action | Input | Who |
+|---|---|---|
+| `suspendOrganizationAction`, `reactivateOrganizationAction` | `{ organizationId, reason }` | platform admin (`requirePlatformAdmin`) |
+| `suspendUserAction`, `reactivateUserAction` | `{ userId, reason }` | platform admin; never self or another admin |
+
+App-level rate limits (ADR-046):
+
+| Action | Limit |
+|---|---|
+| `claimPortalAction` | 10 per hour per user |
+| `raiseTicketAction` | 10 per hour per user |
+| `commentOnMyTicketAction` | 30 per hour per user |
+| `invitePortalAction`, `createInvitationAction`, `regenerateInvitationLinkAction` | 50 per hour per organization |
+| `sendReminderAction` | 100 per hour per organization |
+
+Over the limit, the action returns `RATE_LIMITED` with a message saying when to try again.
+
 ## Route handlers
 
 | Route | Notes |
 |---|---|
 | `GET /api/receipts/{receiptId}/pdf` | Receipt PDF for a signed-in member with `payment:read` in scope; anything else is 404. `Cache-Control: private, no-store` |
 | `GET /api/portal/receipts/{receiptId}/pdf` | Receipt PDF for the renter whose tenancy it belongs to; anything else is 404 |
+| `GET /api/reports/{type}/csv?from&to&propertyId` | Report CSV for a member with `report:export` (owner, admin, accountant); anything else is 404. 30 exports per 10 minutes per user (429 with `Retry-After`). Each export is audited. `private, no-store` (ADR-044) |
 | `/api/inngest` | Inngest endpoint for the `daily-billing` function (invoices, then rent reminders); requests are signed with `INNGEST_SIGNING_KEY` |
 
 ## `/api/v1`

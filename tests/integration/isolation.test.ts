@@ -420,3 +420,35 @@ describe("M5 isolation: portal, maintenance, expenses, notifications", () => {
     expect(await n.listStaffInbox(db, b)).toEqual([]);
   });
 });
+
+describe("M6 isolation: reports", () => {
+  it("no report or CSV ever includes another organization's figures, even with its property ID", async () => {
+    const { createProperty } = await import("@/features/properties/service");
+    const { createUnit } = await import("@/features/units/service");
+    const t = await import("@/features/tenancies/service");
+    const { recordPayment } = await import("@/features/payments/service");
+    const { recordPaymentSchema } = await import("@/features/payments/validation");
+    const { REPORT_TYPES } = await import("@/features/reports/definitions");
+    const { runReport, reportToCsv } = await import("@/features/reports/service");
+    const { reportQuerySchema } = await import("@/features/reports/validation");
+    const { orgContext, propertyInput, unitInput, tenancyInput } = await import("../support/factories");
+    const opts = { today: "2027-01-15" };
+    const a = await orgContext(ownerA, orgA);
+    const b = await orgContext(ownerB, orgB);
+
+    const { propertyId } = await createProperty(db, a, propertyInput({ name: "Secret Heights" }));
+    const { unitId } = await createUnit(db, a, propertyId, unitInput());
+    const { tenancyId } = await t.createTenancy(db, a, tenancyInput(unitId, { activate: true, startDate: "2027-01-01" }), opts);
+    await recordPayment(db, a, recordPaymentSchema.parse({ tenancyId, amount: "4321", method: "upi", paidOn: "2027-01-05", idempotencyKey: newId() }), opts);
+
+    for (const type of REPORT_TYPES) {
+      for (const q of [{}, { propertyId }]) {
+        const r = await runReport(db, b, type, reportQuerySchema.parse({ from: "2027-01-01", to: "2027-01-31", ...q }), opts);
+        const csv = reportToCsv(r);
+        expect(csv, type).not.toContain("Secret Heights");
+        expect(csv, type).not.toContain("4321");
+        expect(csv, type).not.toContain(propertyId);
+      }
+    }
+  });
+});

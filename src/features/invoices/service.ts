@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { and, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import {
   creditTransactions,
@@ -259,7 +260,7 @@ export async function generateDueInvoices(dbx: Database, ctx: OrgContext, tenanc
   requirePermission(ctx, "invoice:create");
   const today = opts.today ?? todayIST();
   await advanceTenancyStatuses(dbx, { today, organizationId: ctx.organizationId });
-  return dbx.transaction(async (tx) => {
+  return orgTx(dbx, ctx, async (tx) => {
     const t = await lockScopedTenancy(tx, ctx, tenancyId);
     if (!(BILLABLE_STATUSES as readonly string[]).includes(t.status)) throw new DomainError("Only an upcoming or current tenancy can be invoiced.");
     const created = await generateInvoicesForTenancy(tx, t, { today, userId: ctx.userId });
@@ -277,7 +278,7 @@ export async function createChargeInvoice(
 ) {
   requirePermission(ctx, "invoice:create");
   const today = opts.today ?? todayIST();
-  return dbx.transaction(async (tx) => {
+  return orgTx(dbx, ctx, async (tx) => {
     const t = await lockScopedTenancy(tx, ctx, input.tenancyId);
     if (!["scheduled", "active", "notice_given", "moved_out"].includes(t.status)) throw new DomainError("Charges can only be added to a started or ended tenancy.");
     if (input.dueDate < today) throw new DomainError("The due date can't be in the past.");
@@ -329,7 +330,7 @@ export async function adjustInvoice(
   opts: Opts = {},
 ) {
   requirePermission(ctx, "invoice:create");
-  return dbx.transaction(async (tx) => {
+  return orgTx(dbx, ctx, async (tx) => {
     await getAccessibleInvoice(tx, ctx, input.invoiceId);
     const [inv] = await lockInvoices(tx, ctx.organizationId, [input.invoiceId]);
     if (!inv || inv.status === "void") throw new DomainError("A void invoice can't be adjusted.");
@@ -369,7 +370,7 @@ export async function adjustInvoice(
 /** Void an invoice nothing has been paid on. A rent period can then be issued again. */
 export async function voidInvoice(dbx: Database, ctx: OrgContext, input: { invoiceId: string; reason: string }, opts: Opts = {}) {
   requirePermission(ctx, "invoice:void");
-  return dbx.transaction(async (tx) => {
+  return orgTx(dbx, ctx, async (tx) => {
     await getAccessibleInvoice(tx, ctx, input.invoiceId);
     const [inv] = await lockInvoices(tx, ctx.organizationId, [input.invoiceId]);
     if (!inv || inv.status === "void") throw new DomainError("This invoice is already void.");
@@ -409,6 +410,8 @@ export async function runDailyBilling(dbx: Database, opts: { today?: BusinessDat
       and(
         inArray(tenancies.status, [...BILLABLE_STATUSES]),
         sql`${tenancies.startDate} <= ${addDays(today, 28)}::date`,
+        // Suspended organizations are not billed while suspended (ADR-045).
+        sql`not exists (select 1 from organization_settings os where os.organization_id = ${tenancies.organizationId} and os.suspended_at is not null)`,
         opts.organizationId ? eq(tenancies.organizationId, opts.organizationId) : undefined,
       ),
     );

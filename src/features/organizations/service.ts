@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { member, organization, organizationSettings, user } from "@/db/schema";
 import type { Database } from "@/server/db";
@@ -77,9 +78,15 @@ export async function createOrganization(
 /** Organizations where the user has an ACTIVE membership. */
 export async function listMyOrganizations(dbx: Database, userId: string) {
   return dbx
-    .select({ id: organization.id, name: organization.name, role: member.role })
+    .select({
+      id: organization.id,
+      name: organization.name,
+      role: member.role,
+      suspended: sql<boolean>`${organizationSettings.suspendedAt} is not null`,
+    })
     .from(member)
     .innerJoin(organization, eq(organization.id, member.organizationId))
+    .leftJoin(organizationSettings, eq(organizationSettings.organizationId, member.organizationId))
     .where(and(eq(member.userId, userId), eq(member.status, "active")))
     .orderBy(asc(organization.name));
 }
@@ -102,7 +109,7 @@ export async function updateOrganizationSettings(
 ) {
   requirePermission(ctx, "settings:update");
   requirePermission(ctx, "organization:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     await tx.update(organization).set({ name: input.organizationName }).where(eq(organization.id, ctx.organizationId));
     const values = {
       ownerName: input.ownerName,
@@ -136,7 +143,7 @@ export async function updateBillingSettings(
   meta: { ipAddress?: string | null; userAgent?: string | null } = {},
 ) {
   requirePermission(ctx, "settings:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const [updated] = await tx
       .update(organizationSettings)
       .set({ landlordPan: input.landlordPan ?? null, invoiceLeadDays: input.invoiceLeadDays, updatedByUserId: ctx.userId })
@@ -162,7 +169,7 @@ export async function updateReminderSettings(
   meta: { ipAddress?: string | null; userAgent?: string | null } = {},
 ) {
   requirePermission(ctx, "settings:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const [updated] = await tx
       .update(organizationSettings)
       .set({ ...input, updatedByUserId: ctx.userId })

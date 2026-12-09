@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { and, asc, count, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { member, properties, propertyAssignments, propertyUnits, user } from "@/db/schema";
 import type { Database, DbOrTx } from "@/server/db";
@@ -60,7 +61,7 @@ export async function getAccessibleProperty(dbx: DbOrTx, ctx: OrgContext, proper
 export async function createProperty(dbx: Database, ctx: OrgContext, input: CreatePropertyData, meta: Meta = {}) {
   requirePermission(ctx, "property:create");
   try {
-    return await dbx.transaction(async (tx) => {
+    return await orgTx(dbx, ctx, async (tx) => {
       const [created] = await tx
         .insert(properties)
         .values({ ...toRow(input), organizationId: ctx.organizationId, createdByUserId: ctx.userId, updatedByUserId: ctx.userId })
@@ -101,7 +102,7 @@ export async function createProperty(dbx: Database, ctx: OrgContext, input: Crea
 export async function updateProperty(dbx: Database, ctx: OrgContext, propertyId: string, input: PropertyData, meta: Meta = {}) {
   requirePermission(ctx, "property:update");
   try {
-    return await dbx.transaction(async (tx) => {
+    return await orgTx(dbx, ctx, async (tx) => {
       const before = await getAccessibleProperty(tx, ctx, propertyId);
       if (before.status === "archived") throw new DomainError("Restore this property before editing it.");
       await tx
@@ -130,7 +131,7 @@ export async function updateProperty(dbx: Database, ctx: OrgContext, propertyId:
 /** Archive instead of delete (manifest §5.2). Blocked while any unit is occupied. */
 export async function setPropertyArchived(dbx: Database, ctx: OrgContext, propertyId: string, archived: boolean, meta: Meta = {}) {
   requirePermission(ctx, "property:archive");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const p = await getAccessibleProperty(tx, ctx, propertyId);
     if (archived && p.status === "archived") return;
     if (!archived && p.status === "active") return;
@@ -272,7 +273,7 @@ export async function listAssignableManagers(dbx: DbOrTx, ctx: OrgContext) {
 export async function setPropertyAssignments(dbx: Database, ctx: OrgContext, propertyId: string, memberIds: string[], meta: Meta = {}) {
   requirePermission(ctx, "member:update");
   const unique = Array.from(new Set(memberIds));
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     await getAccessibleProperty(tx, ctx, propertyId);
     if (unique.length) {
       const valid = await tx

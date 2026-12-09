@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, jsonb, pgTable, smallint, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, pgTable, primaryKey, smallint, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { newId } from "@/lib/ids";
 import { organization, user } from "./auth";
 
@@ -35,9 +35,13 @@ export const organizationSettings = pgTable(
     overdueReminderEveryDays: smallint().notNull().default(7),
     overdueReminderMax: smallint().notNull().default(3),
     updatedByUserId: uuid().references(() => user.id, { onDelete: "set null" }),
+    /** Set by a platform admin (ADR-045): members are locked out until reactivated. Data is kept. */
+    suspendedAt: timestamp({ withTimezone: true }),
+    suspendedReason: text(),
     ...timestamps,
   },
   (t) => [
+    check("organization_settings_suspension_chk", sql`(${t.suspendedAt} is null) = (${t.suspendedReason} is null)`),
     check("organization_settings_fy_month_chk", sql`${t.financialYearStartMonth} between 1 and 12`),
     check("organization_settings_currency_chk", sql`${t.currency} ~ '^[A-Z]{3}$'`),
     check("organization_settings_pan_chk", sql`${t.landlordPan} is null or ${t.landlordPan} ~ '^[A-Z]{5}[0-9]{4}[A-Z]$'`),
@@ -86,4 +90,39 @@ export const otpSendAttempts = pgTable(
     createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index("otp_send_attempts_phone_created_idx").on(t.phoneHash, t.createdAt.desc())],
+);
+
+/**
+ * One row per background job run (daily billing, reminders), for the platform
+ * health page. Platform-level: no organization, no customer data.
+ */
+export const jobRuns = pgTable(
+  "job_runs",
+  {
+    id: uuid().primaryKey().$defaultFn(newId),
+    job: text().notNull(),
+    status: text({ enum: ["running", "succeeded", "failed"] }).notNull().default("running"),
+    startedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+    finishedAt: timestamp({ withTimezone: true }),
+    /** Counts only (e.g. invoices created); never names, numbers or amounts per customer. */
+    summary: jsonb().$type<Record<string, number | string>>().notNull().default({}),
+    error: text(),
+  },
+  (t) => [index("job_runs_job_started_idx").on(t.job, t.startedAt.desc())],
+);
+
+/**
+ * Fixed-window counters for app-level rate limits on Server Actions and
+ * exports (ADR-046). Keys hold an action name and an internal id (user or
+ * organization), never a phone number or email. Old windows are pruned by
+ * the daily job.
+ */
+export const actionRateLimits = pgTable(
+  "action_rate_limits",
+  {
+    key: text().notNull(),
+    windowStart: timestamp({ withTimezone: true }).notNull(),
+    count: integer().notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.windowStart] }), index("action_rate_limits_window_idx").on(t.windowStart)],
 );

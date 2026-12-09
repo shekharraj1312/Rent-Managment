@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { and, asc, count, desc, eq, ilike, inArray, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { properties, propertyUnits, rentInvoices, renters, tenancies, tenancyEvents, tenancyRenters, tenancyTermsHistory, user } from "@/db/schema";
 import type { Database, DbOrTx, Transaction } from "@/server/db";
@@ -418,7 +419,7 @@ export async function createTenancy(dbx: Database, ctx: OrgContext, input: Creat
   requirePermission(ctx, "tenancy:create");
   if (input.activate) requirePermission(ctx, "tenancy:activate");
   return guardOverlap(() =>
-    dbx.transaction(async (tx) => {
+    orgTx(dbx, ctx, async (tx) => {
       const { unit, property } = await getAccessibleUnit(tx, ctx, input.unitId);
       if (property.status === "archived") throw new DomainError("This property is archived. Restore it before adding a tenancy.");
       if (unit.status === "inactive") throw new DomainError("This unit is inactive. Change its status before adding a tenancy.");
@@ -464,13 +465,13 @@ export async function createTenancy(dbx: Database, ctx: OrgContext, input: Creat
 }
 
 export async function activateTenancy(dbx: Database, ctx: OrgContext, tenancyId: string, opts: Opts = {}) {
-  return guardOverlap(() => dbx.transaction((tx) => activateInTx(tx, ctx, tenancyId, opts)));
+  return guardOverlap(() => orgTx(dbx, ctx, (tx) => activateInTx(tx, ctx, tenancyId, opts)));
 }
 
 /** Drafts can change everything except unit and renters (which have their own actions). */
 export async function updateDraft(dbx: Database, ctx: OrgContext, tenancyId: string, input: TermsData, opts: Opts = {}) {
   requirePermission(ctx, "tenancy:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const t = await lockTenancy(tx, ctx, tenancyId, opts.today ?? todayIST());
     if (t.status !== "draft" && t.status !== "pending_approval") throw new DomainError("Only a draft can be fully edited. Use renew or change rent instead.");
     await tx.update(tenancies).set({ ...termsRow(input), updatedByUserId: ctx.userId }).where(eq(tenancies.id, t.id));
@@ -505,7 +506,7 @@ type DetailsData = Pick<
 /** Non-financial details on a live tenancy. Dates and rent change only through notice / renew / revise. */
 export async function updateTenancyDetails(dbx: Database, ctx: OrgContext, tenancyId: string, input: DetailsData, opts: Opts = {}) {
   requirePermission(ctx, "tenancy:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const t = await lockTenancy(tx, ctx, tenancyId, opts.today ?? todayIST());
     if (!LIVE.includes(t.status)) throw new DomainError("This tenancy is closed and can't be edited.");
     const row = {
@@ -545,7 +546,7 @@ export async function giveNotice(
 ) {
   requirePermission(ctx, "tenancy:move_out");
   const today = opts.today ?? todayIST();
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const t = await lockTenancy(tx, ctx, input.tenancyId, today);
     if (t.status === "notice_given") throw new DomainError("Notice is already recorded for this tenancy.");
     if (t.status === "scheduled") throw new DomainError("This tenancy hasn't started yet. Cancel it instead of recording notice.");
@@ -585,7 +586,7 @@ export async function giveNotice(
 export async function withdrawNotice(dbx: Database, ctx: OrgContext, tenancyId: string, opts: Opts = {}) {
   requirePermission(ctx, "tenancy:move_out");
   await guardOverlap(() =>
-    dbx.transaction(async (tx) => {
+    orgTx(dbx, ctx, async (tx) => {
       const t = await lockTenancy(tx, ctx, tenancyId, opts.today ?? todayIST());
       if (t.status !== "notice_given") throw new DomainError("There is no notice to withdraw.");
       const hit = await findOverlap(tx, ctx.organizationId, t.unitId, t.id, t.startDate, t.endDateBeforeNotice);
@@ -665,7 +666,7 @@ export async function renewTenancy(
   requirePermission(ctx, "tenancy:update");
   const today = opts.today ?? todayIST();
   await guardOverlap(() =>
-    dbx.transaction(async (tx) => {
+    orgTx(dbx, ctx, async (tx) => {
       const t = await lockTenancy(tx, ctx, input.tenancyId, today);
       if (t.status === "notice_given") throw new DomainError("Notice has been given. Withdraw the notice before renewing.");
       if (t.status !== "active" && t.status !== "scheduled") throw new DomainError("Only an active or upcoming tenancy can be renewed.");
@@ -723,7 +724,7 @@ export async function reviseRent(
   opts: Opts = {},
 ) {
   requirePermission(ctx, "tenancy:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const t = await lockTenancy(tx, ctx, input.tenancyId, opts.today ?? todayIST());
     if (!["scheduled", "active", "notice_given"].includes(t.status)) {
       throw new DomainError(t.status === "draft" ? "Edit the draft to change its rent." : "This tenancy is closed.");
@@ -748,7 +749,7 @@ export async function reviseRent(
 export async function cancelTenancy(dbx: Database, ctx: OrgContext, input: { tenancyId: string; reason: string }, opts: Opts = {}) {
   requirePermission(ctx, "tenancy:activate");
   const today = opts.today ?? todayIST();
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const t = await lockTenancy(tx, ctx, input.tenancyId, today);
     if (!LIVE.includes(t.status)) throw new DomainError("This tenancy is already closed.");
     // Once money has moved, a tenancy ends through move-out (ADR-024). Unpaid invoices are voided.
@@ -784,7 +785,7 @@ export async function cancelTenancy(dbx: Database, ctx: OrgContext, input: { ten
 
 export async function addCoRenter(dbx: Database, ctx: OrgContext, input: { tenancyId: string; renter: RenterChoice }, opts: Opts = {}) {
   requirePermission(ctx, "tenancy:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const t = await lockTenancy(tx, ctx, input.tenancyId, opts.today ?? todayIST());
     if (!LIVE.includes(t.status)) throw new DomainError("This tenancy is closed.");
     const renterId = await resolveRenter(tx, ctx, input.renter, opts);
@@ -811,7 +812,7 @@ export async function addCoRenter(dbx: Database, ctx: OrgContext, input: { tenan
 
 export async function removeCoRenter(dbx: Database, ctx: OrgContext, input: { tenancyId: string; renterId: string }, opts: Opts = {}) {
   requirePermission(ctx, "tenancy:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const t = await lockTenancy(tx, ctx, input.tenancyId, opts.today ?? todayIST());
     if (!LIVE.includes(t.status)) throw new DomainError("This tenancy is closed.");
     const [link] = await tx

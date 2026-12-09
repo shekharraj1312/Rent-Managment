@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { organization, portalInvitations, renterUserLinks, renters, tenancies, tenancyRenters, user } from "@/db/schema";
@@ -45,7 +46,7 @@ export async function getPortalStatus(dbx: DbOrTx, ctx: OrgContext, renterId: st
  */
 export async function createPortalInvitation(dbx: Database, ctx: OrgContext, renterId: string, meta: Meta = {}) {
   requirePermission(ctx, "renter:update");
-  return dbx.transaction(async (tx) => {
+  return orgTx(dbx, ctx, async (tx) => {
     const r = await getAccessibleRenter(tx, ctx, renterId);
     if (r.status !== "active") throw new DomainError("Restore this renter before inviting them to the portal.");
     const [onTenancy] = await tx
@@ -99,7 +100,7 @@ export async function createPortalInvitation(dbx: Database, ctx: OrgContext, ren
 /** Ends a renter's portal access (and any pending invitation). History stays. */
 export async function revokePortalAccess(dbx: Database, ctx: OrgContext, renterId: string, meta: Meta = {}) {
   requirePermission(ctx, "renter:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     await getAccessibleRenter(tx, ctx, renterId);
     const now = new Date();
     const links = await tx

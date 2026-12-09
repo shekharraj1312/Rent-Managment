@@ -12,7 +12,29 @@
 
 `tests/integration/isolation.test.ts` must grow with every organization-scoped resource. For each resource: two organizations and a renter; reads, writes and lists across the boundary must fail with the same generic error.
 
-## Latest results (Milestone 5, 09 Dec 2026)
+## Latest results (Milestone 6, 09 Dec 2026)
+
+See [docs/milestones/M6.md](milestones/M6.md#results). The §13.2 acceptance criteria are mapped to tests in [ACCEPTANCE.md](ACCEPTANCE.md).
+
+M6 adds:
+
+- **Integration tests**
+  - reports: every report's figures, filters, property-manager scope, permissions, CSV format and formula escaping
+  - row-level security: every org table is forced, the app role can't bypass it, cross-org rows are invisible and writes are refused
+  - platform admin: masked data, suspend and reactivate an organization or a login, audit, job runs
+  - app rate limits
+  - webhook-event uniqueness
+  - reports added to the isolation suite
+- **E2E tests**
+  - report page and CSV download
+  - `/admin` and Better Auth's admin API return 404 for customers
+  - security headers
+  - report pages at 320px
+- **`pnpm check:bundle`**: scans the built client bundle for secrets
+
+The test database role must not be a superuser or have BYPASSRLS. Docker and CI create it that way (`scripts/docker-init-test-db.sql`).
+
+## Milestone 5 results (09 Dec 2026)
 
 - lint ✅ · typecheck ✅ · build ✅
 - Vitest: **222/222 passed** (114 unit + 108 integration)

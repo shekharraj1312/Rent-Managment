@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { and, count, desc, eq, gte, lte, sql, type SQL } from "drizzle-orm";
 import { expenses, maintenanceTickets, properties, propertyUnits, user } from "@/db/schema";
 import type { Database, DbOrTx } from "@/server/db";
@@ -76,7 +77,7 @@ export async function createExpense(dbx: Database, ctx: OrgContext, input: Creat
   requirePermission(ctx, "expense:create");
   const today = opts.today ?? todayIST();
   if (input.expenseDate > today) throw new DomainError("The expense date can't be in the future.");
-  return dbx.transaction(async (tx) => {
+  return orgTx(dbx, ctx, async (tx) => {
     const [p] = await tx
       .select({ id: properties.id })
       .from(properties)
@@ -133,7 +134,7 @@ export async function createExpense(dbx: Database, ctx: OrgContext, input: Creat
 /** Expenses are never edited or deleted: a mistake is voided with a reason and recorded again. */
 export async function voidExpense(dbx: Database, ctx: OrgContext, input: { expenseId: string; reason: string }, meta: Meta = {}) {
   requirePermission(ctx, "expense:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const [e] = await tx.select().from(expenses).where(scoped(ctx, eq(expenses.id, input.expenseId))).for("update");
     if (!e) throw new AccessDeniedError("expense_not_accessible");
     if (e.status === "void") throw new DomainError("This expense is already void.");

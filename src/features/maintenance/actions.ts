@@ -4,6 +4,7 @@ import { db } from "@/server/db";
 import { runAction } from "@/server/actions";
 import { requireOrgContext, requireRenterContext } from "@/server/auth/session";
 import { getRequestMeta } from "@/server/request-meta";
+import { enforceRateLimit } from "@/server/rate-limit";
 import { addStaffComment, commentOnMyTicket, createTicket, raiseTicket, updateTicket } from "./service";
 import { commentSchema, createTicketSchema, raiseTicketSchema, updateTicketSchema } from "./validation";
 
@@ -34,6 +35,7 @@ export async function addStaffCommentAction(raw: unknown) {
 export async function raiseTicketAction(raw: unknown) {
   return runAction(raiseTicketSchema, raw, async (input) => {
     const ctx = await requireRenterContext();
+    await enforceRateLimit(db, "renterTicket", ctx.userId);
     return raiseTicket(db, ctx, input, await getRequestMeta());
   });
 }
@@ -41,6 +43,7 @@ export async function raiseTicketAction(raw: unknown) {
 export async function commentOnMyTicketAction(raw: unknown) {
   return runAction(commentSchema.omit({ internal: true }), raw, async (input) => {
     const ctx = await requireRenterContext();
+    await enforceRateLimit(db, "renterComment", ctx.userId);
     await commentOnMyTicket(db, ctx, input, await getRequestMeta());
     return null;
   });

@@ -6,6 +6,7 @@
  */
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { admin } from "better-auth/plugins/admin";
 import { organization } from "better-auth/plugins/organization";
 import { phoneNumber } from "better-auth/plugins/phone-number";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -24,5 +25,6 @@ export const auth = betterAuth({
         },
       },
     }),
+    admin(),
   ],
 });

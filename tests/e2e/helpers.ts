@@ -28,7 +28,10 @@ export function readOtp(phoneE164: string): Promise<string> {
 
 /** Clears Better Auth's per-IP limiter (every E2E test shares one IP). Dev DB only. */
 export function clearRateLimits() {
-  return withDb((c) => c.query("delete from rate_limit"));
+  return withDb(async (c) => {
+    await c.query("delete from rate_limit");
+    await c.query("delete from action_rate_limits");
+  });
 }
 
 export function randomMobile() {

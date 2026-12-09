@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { and, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { maintenanceComments, maintenanceTickets, properties, propertyUnits, tenancies, user } from "@/db/schema";
 import type { Database, DbOrTx } from "@/server/db";
@@ -130,7 +131,7 @@ async function threadOf(dbx: DbOrTx, organizationId: string, ticketId: string, o
 /** Staff raise a ticket for a unit. It's tied to the unit's current tenancy, if any, so the renter sees it. */
 export async function createTicket(dbx: Database, ctx: OrgContext, input: CreateTicketData, meta: Meta = {}) {
   requirePermission(ctx, "maintenance:create");
-  return dbx.transaction(async (tx) => {
+  return orgTx(dbx, ctx, async (tx) => {
     const [unit] = await tx
       .select({ id: propertyUnits.id, propertyId: propertyUnits.propertyId })
       .from(propertyUnits)
@@ -183,7 +184,7 @@ export async function updateTicket(
   meta: Meta = {},
 ) {
   requirePermission(ctx, "maintenance:update");
-  const emailIds = await dbx.transaction(async (tx) => {
+  const emailIds = await orgTx(dbx, ctx, async (tx) => {
     const t = await lockTicket(tx, ctx, input.ticketId);
     const changes: Partial<typeof maintenanceTickets.$inferInsert> = {};
     const statusChanged = input.status && input.status !== t.status;
@@ -250,7 +251,7 @@ export async function updateTicket(
 /** Staff reply. Internal notes are never shown to or sent to the renter. */
 export async function addStaffComment(dbx: Database, ctx: OrgContext, input: { ticketId: string; body: string; internal: boolean }, meta: Meta = {}) {
   requirePermission(ctx, "maintenance:update");
-  await dbx.transaction(async (tx) => {
+  await orgTx(dbx, ctx, async (tx) => {
     const t = await lockTicket(tx, ctx, input.ticketId);
     await tx.insert(maintenanceComments).values({ organizationId: ctx.organizationId, ticketId: t.id, body: input.body, internal: input.internal, authorUserId: ctx.userId });
     await tx.update(maintenanceTickets).set({ updatedAt: new Date() }).where(eq(maintenanceTickets.id, t.id));

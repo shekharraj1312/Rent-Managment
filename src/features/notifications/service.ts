@@ -1,4 +1,5 @@
 import "server-only";
+import { orgTx } from "@/server/db/org-tx";
 import { and, asc, count, desc, eq, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import {
   member,
@@ -294,7 +295,7 @@ export async function runReminders(dbx: Database, opts: { today?: BusinessDate; 
   const orgs = await dbx
     .select({ organizationId: organizationSettings.organizationId, days: organizationSettings.reminderDaysBefore, every: organizationSettings.overdueReminderEveryDays, max: organizationSettings.overdueReminderMax })
     .from(organizationSettings)
-    .where(and(eq(organizationSettings.remindersEnabled, true), opts.organizationId ? eq(organizationSettings.organizationId, opts.organizationId) : undefined));
+    .where(and(eq(organizationSettings.remindersEnabled, true), isNull(organizationSettings.suspendedAt), opts.organizationId ? eq(organizationSettings.organizationId, opts.organizationId) : undefined));
   let queued = 0;
   const emailIds: string[] = [];
   for (const o of orgs) {
@@ -332,7 +333,7 @@ export async function runReminders(dbx: Database, opts: { today?: BusinessDate; 
 export async function sendManualReminder(dbx: Database, ctx: OrgContext, invoiceId: string, opts: Meta & { today?: BusinessDate } = {}) {
   requirePermission(ctx, "notification:send");
   const today = opts.today ?? todayIST();
-  const result = await dbx.transaction(async (tx) => {
+  const result = await orgTx(dbx, ctx, async (tx) => {
     const [r] = await invoiceFactsQuery(tx).where(
       and(eq(rentInvoices.organizationId, ctx.organizationId), eq(rentInvoices.id, invoiceId), propertyScopeCondition(ctx, rentInvoices.propertyId)),
     );

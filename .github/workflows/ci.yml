@@ -11,12 +11,11 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: rentease
-          POSTGRES_PASSWORD: rentease
-          POSTGRES_DB: rentease_dev
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U rentease" --health-interval 5s --health-retries 10
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
     env:
       APP_ENV: test
       DATABASE_URL: postgres://rentease:rentease@localhost:5432/rentease_dev
@@ -35,7 +34,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: PGPASSWORD=rentease psql -h localhost -U rentease -d rentease_dev -c "CREATE DATABASE rentease_test"
+      # The app role is not a superuser, so row-level security applies in tests (ADR-043).
+      - run: PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f scripts/docker-init-test-db.sql
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
