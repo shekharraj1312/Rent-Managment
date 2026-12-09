@@ -50,3 +50,35 @@ export const paymentStatus = pgEnum("payment_status", ["recorded", "reversed"]);
 export const creditKind = pgEnum("credit_kind", ["overpayment", "applied", "reversal", "refund"]);
 export const receiptStatus = pgEnum("receipt_status", ["issued", "cancelled"]);
 export const depositKind = pgEnum("deposit_kind", ["received", "deduction", "refund", "adjustment"]);
+
+// M5: operations
+export const maintenanceStatus = pgEnum("maintenance_status", ["open", "in_progress", "resolved", "closed"]);
+export const maintenancePriority = pgEnum("maintenance_priority", ["low", "normal", "high", "urgent"]);
+export const maintenanceCategory = pgEnum("maintenance_category", ["plumbing", "electrical", "appliance", "carpentry", "painting", "cleaning", "pest_control", "structural", "other"]);
+export const maintenanceCommentKind = pgEnum("maintenance_comment_kind", ["comment", "status_change"]);
+export const expenseCategory = pgEnum("expense_category", [
+  "repairs",
+  "painting",
+  "plumbing",
+  "electrical",
+  "cleaning",
+  "property_tax",
+  "insurance",
+  "utilities",
+  "society_charges",
+  "brokerage",
+  "other",
+]);
+export const expenseStatus = pgEnum("expense_status", ["recorded", "void"]);
+export const notificationChannel = pgEnum("notification_channel", ["in_app", "email"]);
+export const notificationStatus = pgEnum("notification_status", ["pending", "sent", "failed", "skipped"]);
+export const notificationKind = pgEnum("notification_kind", [
+  "rent_due_soon",
+  "rent_due_today",
+  "rent_overdue",
+  "manual_reminder",
+  "payment_received",
+  "maintenance_raised",
+  "maintenance_updated",
+  "portal_invitation",
+]);

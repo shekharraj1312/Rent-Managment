@@ -6,7 +6,7 @@ import { writeAudit } from "@/server/audit/audit";
 import { requirePermission, type OrgContext } from "@/server/permissions/context";
 import { newId } from "@/lib/ids";
 import { DomainError } from "@/server/actions";
-import type { BillingSettingsData, CreateOrganizationData } from "./validation";
+import type { BillingSettingsData, CreateOrganizationData, ReminderSettingsData } from "./validation";
 
 export function slugify(name: string): string {
   const base = name
@@ -150,6 +150,32 @@ export async function updateBillingSettings(
       entityType: "organization",
       entityId: ctx.organizationId,
       metadata: { panSet: Boolean(input.landlordPan), invoiceLeadDays: input.invoiceLeadDays },
+      ...meta,
+    });
+  });
+}
+
+export async function updateReminderSettings(
+  dbx: Database,
+  ctx: OrgContext,
+  input: ReminderSettingsData,
+  meta: { ipAddress?: string | null; userAgent?: string | null } = {},
+) {
+  requirePermission(ctx, "settings:update");
+  await dbx.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(organizationSettings)
+      .set({ ...input, updatedByUserId: ctx.userId })
+      .where(eq(organizationSettings.organizationId, ctx.organizationId))
+      .returning({ id: organizationSettings.organizationId });
+    if (!updated) throw new DomainError("Save the organization details first.");
+    await writeAudit(tx, {
+      organizationId: ctx.organizationId,
+      actor: { type: "user", userId: ctx.userId },
+      action: "organization.reminder_settings_updated",
+      entityType: "organization",
+      entityId: ctx.organizationId,
+      metadata: { ...input },
       ...meta,
     });
   });

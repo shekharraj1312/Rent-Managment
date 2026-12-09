@@ -39,7 +39,7 @@ Known limitation: Better Auth stores the OTP in plaintext in `verification.value
 
 1. The organization context comes from the server-side session and the membership row. Request input is never trusted for this.
 2. Organization-scoped services take an `OrgContext` (done in M2).
-3. Composite `(organization_id, id)` foreign keys on child tables (M2: units → properties, assignments → properties and members; M3: tenancies → units and properties, tenancy renters, terms and events → tenancies and renters; M4: invoices, lines, payments, allocations, credit, receipts and deposit transactions → tenancies, invoices and payments in the same organization).
+3. Composite `(organization_id, id)` foreign keys on child tables (M2: units → properties, assignments → properties and members; M3: tenancies → units and properties, tenancy renters, terms and events → tenancies and renters; M4: invoices, lines, payments, allocations, credit, receipts and deposit transactions → tenancies, invoices and payments in the same organization; M5: maintenance tickets and expenses → units of the same property, comments → tickets, portal links and invitations → renters).
 4. PostgreSQL row-level security as defence in depth (M6).
 
 ## Billing records
@@ -49,3 +49,11 @@ Invoices, payments, receipts and deposits (M4) carry `organization_id` and `prop
 ## Renters
 
 Renter records (M3) are organization data, scoped like everything else; property managers see those they created or who rent in their assigned properties (`renterScopeCondition`). Renters themselves are not organization members. They get access through `renter_user_links` and a claim flow (M5).
+
+## Renter portal (M5)
+
+- A landlord creates a one-time link for a renter (`portal_invitations`, token stored as SHA-256, 7 days, one pending per renter). The renter signs in with the WhatsApp OTP; claiming requires the signed-in user's **verified mobile to equal the renter's mobile** (ADR-038).
+- The portal never uses `activeOrganizationId`. `requireRenterContext()` / `requirePageRenterContext()` load the user's live `renter_user_links` (organization + renter pairs) from the session user, and every portal query adds `renterTenancyCondition`: the row's tenancy must have one of those (organization, renter) pairs on it and be scheduled, active, notice given, moved out or expired. Drafts and cancelled tenancies stay hidden; draft invoices and internal maintenance notes are never returned.
+- A record outside the renter's links (another renter's invoice, another organization's receipt, a random id) gives the same not-found as a missing one, for pages and for the receipt PDF route.
+- Revoking access takes effect on the next request; the link row is kept for history and can't be repointed.
+- Renters can change only their email and contact preference. The same person can rent from several organizations with one login.

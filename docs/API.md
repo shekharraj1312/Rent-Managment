@@ -63,9 +63,25 @@ Every action returns `ActionResult<T>`:
 | `reversePaymentAction` | `{ paymentId, reason }` | `payment:reverse` |
 | `recordDepositAction` | `{ tenancyId, kind: received\|refund\|adjustment_up\|adjustment_down, amount, occurredOn, method?, reference?, note? }` | `deposit:record`; held balance can't go negative |
 | `moveOutPreviewAction` | `{ tenancyId, moveOutDate }` | `tenancy:move_out`; computes the final statement without saving |
+| `updateReminderSettingsAction` | `{ remindersEnabled, reminderDaysBefore[], overdueReminderEveryDays, overdueReminderMax }` | `settings:update` (ADR-039) |
+| `invitePortalAction` | `{ renterId }` | `renter:update`. Returns `{ url, message, phoneNumber }`; the URL is shown once (ADR-038) |
+| `revokePortalAction` | `{ renterId }` | `renter:update`; ends the renter's portal access at once |
+| `claimPortalAction` | `{ token }` | Signed-in user whose verified mobile matches the renter. Codes `INVITE_*`, `ALREADY_LINKED` |
+| `updateMyContactAction` | `{ email?, communicationPreference }` | Renter portal; applies to every linked renter record |
+| `markMyNotificationsReadAction` / `markNotificationsReadAction` | `{ ids? }` | Renter / staff inbox; all unread when `ids` is omitted |
+| `createTicketAction` | `{ unitId, title, description?, category, priority }` | `maintenance:create`; linked to the unit's current tenancy |
+| `updateTicketAction` | `{ ticketId, status?, priority?, note? }` | `maintenance:update`; status moves follow ADR-042; renters are notified |
+| `addStaffCommentAction` | `{ ticketId, body, internal }` | `maintenance:update`; internal notes are never shown to renters |
+| `raiseTicketAction` / `commentOnMyTicketAction` | `{ tenancyId, title, description?, category }` / `{ ticketId, body }` | Renter portal; current homes only, not on closed requests; staff are notified |
+| `createExpenseAction` | `{ propertyId, unitId?, category, amount, expenseDate, payee?, description?, method?, reference?, maintenanceTicketId? }` | `expense:create`; no future dates |
+| `voidExpenseAction` | `{ expenseId, reason }` | `expense:update` (owners, admins, accountants) |
+| `sendReminderAction` | `{ invoiceId }` | `notification:send`; once per invoice per day; returns `{ inApp, emailsSent, emailsFailed }` |
+| `retryFailedEmailsAction` | `{}` | `notification:send` |
 | `moveOutAction` | `{ tenancyId, moveOutDate, deductions[], applyDepositToDues, refundMethod, refundReference?, notes?, handoverComplete: true }` | `tenancy:move_out` (ADR-032) |
 
 Team rules: nobody changes their own membership; only owners change owners or grant owner; an organization always keeps at least one active owner.
+
+Renter portal actions resolve the caller's renter links from the session (never from input) and filter every query by them; a record outside them gives the same not-found as a missing one.
 
 Property managers see and act on **assigned properties only** (tenancies included; renters they created or who rent in those properties). Every property and unit query adds an `EXISTS` check on `property_assignments` for them, and an unassigned or foreign ID gives the same not-found or access-denied result as a missing one.
 
@@ -74,7 +90,8 @@ Property managers see and act on **assigned properties only** (tenancies include
 | Route | Notes |
 |---|---|
 | `GET /api/receipts/{receiptId}/pdf` | Receipt PDF for a signed-in member with `payment:read` in scope; anything else is 404. `Cache-Control: private, no-store` |
-| `/api/inngest` | Inngest endpoint for the `daily-billing` function; requests are signed with `INNGEST_SIGNING_KEY` |
+| `GET /api/portal/receipts/{receiptId}/pdf` | Receipt PDF for the renter whose tenancy it belongs to; anything else is 404 |
+| `/api/inngest` | Inngest endpoint for the `daily-billing` function (invoices, then rent reminders); requests are signed with `INNGEST_SIGNING_KEY` |
 
 ## `/api/v1`
 

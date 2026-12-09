@@ -10,13 +10,13 @@ PostgreSQL 16 accessed through Drizzle ORM. Migrations live in `src/db/migration
 - Every organization-owned table has `organization_id` and indexes that start with it.
 - Financial and history tables use `ON DELETE RESTRICT`.
 
-## Tables (after M4)
+## Tables (after M5)
 
 | Table | Owner | Purpose |
 |---|---|---|
 | `user`, `session`, `account`, `verification`, `rate_limit` | Better Auth (generated) | Identity, sessions, credentials, OTP and verification tokens, per-IP rate limits |
 | `organization`, `member`, `invitation` | Better Auth organization plugin (generated) | Workspaces, memberships (plus our `status` field), invitations |
-| `organization_settings` | RentEase | One row per organization: owner name, city, state, contact, language, timezone, currency, financial-year start month, `is_demo`; M4 adds `landlord_pan` and `invoice_lead_days` |
+| `organization_settings` | RentEase | One row per organization: owner name, city, state, contact, language, timezone, currency, financial-year start month, `is_demo`; M4 adds `landlord_pan` and `invoice_lead_days`; M5 adds `reminders_enabled`, `reminder_days_before` (smallint[], default {5,1,0}), `overdue_reminder_every_days`, `overdue_reminder_max` |
 | `audit_logs` | RentEase | Append-only trail of important actions |
 | `otp_send_attempts` | RentEase | HMAC of a phone number plus a timestamp, used for per-number OTP throttling. Rows are pruned after 24 hours. |
 | `properties` | RentEase (M2) | Name, type, address (PIN, optional lat/lng), amenities, optional external owner, `status` active/archived |
@@ -37,6 +37,12 @@ PostgreSQL 16 accessed through Drizzle ORM. Migrations live in `src/db/migration
 | `payment_reversals` | RentEase (M4) | Who reversed a payment and why |
 | `rent_receipts` | RentEase (M4) | One per payment, numbered, with a frozen jsonb snapshot; issued/cancelled (ADR-030) |
 | `deposit_transactions` | RentEase (M4) | Signed deposit ledger per tenancy: received, deduction (with note), refund, adjustment (ADR-031) |
+| `portal_invitations` | RentEase (M5) | One-time renter portal links: token SHA-256, status, 7-day expiry, who invited and who claimed (ADR-038) |
+| `renter_user_links` | RentEase (M5) | Which login may see which renter record; revocable, never deleted (ADR-038) |
+| `maintenance_tickets` | RentEase (M5) | Repair requests per unit (and tenancy when occupied): title, details, category, priority, status, raised by staff or renter, resolved/closed times |
+| `maintenance_comments` | RentEase (M5) | Append-only thread: messages, internal notes, status changes (ADR-037) |
+| `expenses` | RentEase (M5) | Money spent per property (optionally unit or maintenance request): category, amount (paise), date, payee, method, reference; void only (ADR-037) |
+| `notifications` | RentEase (M5) | In-app items and emails to one staff user or renter, with delivery status, attempts and idempotency key (ADR-040) |
 
 ## Constraints and indexes added beyond the generated schema
 
@@ -62,9 +68,14 @@ PostgreSQL 16 accessed through Drizzle ORM. Migrations live in `src/db/migration
 | `rent_invoices_tenancy_period_uidx` (M4) | One live rent invoice per tenancy and period (`WHERE status <> 'void' AND kind = 'rent'`) |
 | `rent_invoices` / `rent_receipts` unique `(organization_id, number)`, `payments` unique `(organization_id, idempotency_key)` and `(provider, provider_event_id)` (M4) | Numbering and idempotency |
 | Billing checks (M4) | Status agrees with paid amount; paid ≤ total; void ⇔ reason; allocation source is payment XOR credit; negative ⇔ reverses another; deposit deduction needs a note; PAN format; lead days 0–28 |
+| `0009_operations_integrity` triggers (M5) | Maintenance comments append-only, tickets and expenses never deleted, `expenses_guard` (only voiding, once), `notifications_guard` (content immutable, no delete), `renter_user_links_guard` (revoke only) |
+| `renter_user_links_renter_live_uidx`, `portal_invitations` unique token and one pending per renter (M5) | One live login per renter record; one live link |
+| Composite FKs on tickets and expenses `(organization_id, property_id, unit_id)` (M5) | A ticket or expense can't point at another organization's unit, or a unit of another property |
+| `notifications` unique `(organization_id, idempotency_key)`, recipient user XOR renter, email needs an address (M5) | Idempotent reminders and receipts |
+| M5 checks | Ticket title 3–120 chars, resolved/closed timestamps agree with status, renter-raised tickets need a tenancy, renter comments can't be internal; expense amount > 0 and INR, void ⇔ reason and time; reminder days 0–15 (at most 5), overdue interval 1–30, max 0–10 |
 | `member_invitations` contact XOR, role check, partial unique pending email and pending phone per org | One live invitation per person |
 
-## ERD (M4)
+## ERD (M5)
 
 ```
 user 1─* session            (session.active_organization_id → organization, no FK)
@@ -86,8 +97,12 @@ credit_transactions 1─* payment_allocations   (credit applied)
 tenancies 1─* credit_transactions, deposit_transactions
 payments 0─1 payment_reversals
 organization 1─* document_counters
+renters 1─* portal_invitations, renter_user_links *─1 user
+property_units 1─* maintenance_tickets 1─* maintenance_comments   (tickets *─0..1 tenancies)
+properties 1─* expenses *─0..1 property_units, maintenance_tickets
+notifications *─1 user | renters   (one recipient)
 ```
 
 ## Planned (see APPROACH.md §6)
 
-Expenses, maintenance requests, documents and payment-gateway events (see APPROACH.md §6). The separate `security_deposits` table was dropped (ADR-031).
+Documents and payment-gateway events (see APPROACH.md §6). The separate `security_deposits` table was dropped (ADR-031).

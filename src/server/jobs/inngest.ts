@@ -3,6 +3,7 @@ import { Inngest } from "inngest";
 import { db } from "@/server/db";
 import { logger } from "@/server/logger";
 import { runDailyBilling } from "@/features/invoices/service";
+import { runReminders } from "@/features/notifications/service";
 
 /**
  * Durable background jobs (manifest §5.8: never Next.js process memory or
@@ -11,7 +12,7 @@ import { runDailyBilling } from "@/features/invoices/service";
  */
 export const inngest = new Inngest({ id: "rentease" });
 
-/** Daily at 01:00 India time: start tenancies whose day has come, then create due invoices (APPROACH §7). */
+/** Daily at 01:00 India time: start tenancies whose day has come, create due invoices (APPROACH §7), then send rent reminders (§9). */
 export const dailyBilling = inngest.createFunction(
   { id: "daily-billing", triggers: [{ cron: "TZ=Asia/Kolkata 0 1 * * *" }], retries: 3, concurrency: { limit: 1 } },
   async ({ step }) => {
@@ -21,8 +22,14 @@ export const dailyBilling = inngest.createFunction(
       return { today: r.today, tenancies: r.tenancies, invoices: r.invoices, failed: r.failed, started: r.promoted.started };
     });
     logger.info("daily_billing_done", result);
+    // Separate step: a reminder retry never re-runs billing. Idempotent per invoice, kind, channel and day.
+    const reminders = await step.run("send-reminders", async () => {
+      const r = await runReminders(db, { today: result.today });
+      return { queued: r.queued, emailsSent: r.sent, emailsFailed: r.failed };
+    });
+    logger.info("daily_reminders_done", reminders);
     if (result.failed > 0) throw new Error(`${result.failed} tenancies failed invoice generation`);
-    return result;
+    return { ...result, reminders };
   },
 );
 

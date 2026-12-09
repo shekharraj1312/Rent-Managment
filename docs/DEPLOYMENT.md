@@ -17,7 +17,7 @@ Not deployed yet: no Neon or Vercel accounts exist (owner decision D6). This is 
 2. Create a Vercel project and set environment variables per environment from `.env.example`. Use a different `BETTER_AUTH_SECRET` for each, and set `BETTER_AUTH_URL` to the exact public https URL.
 3. Run migrations as a controlled CI step before deploying: `pnpm db:migrate` against the direct URL. Never auto-push schema.
 4. Set up the WhatsApp Business Cloud API: verified business, sender number, approved **Authentication** template. Set `OTP_PROVIDER=whatsapp` and the `WHATSAPP_*` variables. Test the template with one real number in staging.
-5. Add the Resend domain (SPF and DKIM), then set `EMAIL_PROVIDER=resend`.
+5. Add the Resend domain (SPF and DKIM), then set `EMAIL_PROVIDER=resend`. From M5 this also sends rent reminders, receipts and maintenance replies to renters; links in those emails use `BETTER_AUTH_URL`. The daily Inngest job sends reminders after creating invoices (ADR-039).
 6. Later milestones: R2 bucket (private), Inngest app keys, Sentry DSN, security headers, custom domain.
 
 ## Rollback

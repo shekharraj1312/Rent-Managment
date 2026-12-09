@@ -371,3 +371,52 @@ describe("billing isolation", () => {
     await expect(p.reversePayment(db, pm, { paymentId: theirPay.paymentId, reason: "nope" })).rejects.toBeInstanceOf(AccessDeniedError);
   });
 });
+
+describe("M5 isolation: portal, maintenance, expenses, notifications", () => {
+  it("another organization's tickets, expenses, portal invitations and notifications are indistinguishable from missing ones", async () => {
+    const { createProperty } = await import("@/features/properties/service");
+    const { createUnit } = await import("@/features/units/service");
+    const t = await import("@/features/tenancies/service");
+    const inv = await import("@/features/invoices/service");
+    const { listInvoicesQuerySchema } = await import("@/features/invoices/validation");
+    const m = await import("@/features/maintenance/service");
+    const { createTicketSchema, listTicketsQuerySchema } = await import("@/features/maintenance/validation");
+    const ex = await import("@/features/expenses/service");
+    const { createExpenseSchema, listExpensesQuerySchema } = await import("@/features/expenses/validation");
+    const portal = await import("@/features/portal/invitations");
+    const n = await import("@/features/notifications/service");
+    const { orgContext, propertyInput, unitInput, tenancyInput } = await import("../support/factories");
+    const opts = { today: "2027-01-15" };
+    const a = await orgContext(ownerA, orgA);
+    const b = await orgContext(ownerB, orgB);
+
+    const { propertyId } = await createProperty(db, a, propertyInput());
+    const { unitId } = await createUnit(db, a, propertyId, unitInput());
+    const { tenancyId } = await t.createTenancy(db, a, tenancyInput(unitId, { activate: true }), opts);
+    const renterId = (await t.getTenancyDetail(db, a, tenancyId)).renters[0]!.renterId;
+    const [invoice] = (await inv.listInvoices(db, a, listInvoicesQuerySchema.parse({ view: "all" }), { ...opts, tenancyId })).rows;
+    const { ticketId } = await m.createTicket(db, a, createTicketSchema.parse({ unitId, title: "Leaking tap" }));
+    const { expenseId } = await ex.createExpense(db, a, createExpenseSchema.parse({ propertyId, category: "repairs", amount: "500", expenseDate: opts.today }), opts);
+    await portal.createPortalInvitation(db, a, renterId);
+    await n.sendManualReminder(db, a, invoice!.id, opts);
+
+    const denied = (x: Promise<unknown>) => expect(x).rejects.toBeInstanceOf(AccessDeniedError);
+    await denied(m.getTicket(db, b, ticketId));
+    await denied(m.updateTicket(db, b, { ticketId, status: "closed" }));
+    await denied(m.addStaffComment(db, b, { ticketId, body: "hostile", internal: false }));
+    await denied(m.createTicket(db, b, createTicketSchema.parse({ unitId, title: "Hostile ticket" })));
+    await denied(ex.voidExpense(db, b, { expenseId, reason: "hostile" }));
+    await denied(ex.createExpense(db, b, createExpenseSchema.parse({ propertyId, category: "repairs", amount: "1", expenseDate: opts.today }), opts));
+    await denied(portal.createPortalInvitation(db, b, renterId));
+    await denied(portal.revokePortalAccess(db, b, renterId));
+    await denied(portal.getPortalStatus(db, b, renterId));
+    await denied(n.sendManualReminder(db, b, invoice!.id, opts));
+
+    expect((await m.listTickets(db, b, listTicketsQuerySchema.parse({ view: "all" }))).total).toBe(0);
+    expect(await m.countActiveTickets(db, b)).toEqual({ active: 0, urgent: 0 });
+    expect((await ex.listExpenses(db, b, listExpensesQuerySchema.parse({ showVoid: "1" }))).rows).toHaveLength(0);
+    expect(await ex.sumExpenses(db, b, "2027-01-01", "2027-01-31")).toBe(0n);
+    expect((await n.listNotificationLog(db, b, { view: "all", page: 1 })).total).toBe(0);
+    expect(await n.listStaffInbox(db, b)).toEqual([]);
+  });
+});

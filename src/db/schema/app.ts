@@ -29,6 +29,11 @@ export const organizationSettings = pgTable(
     landlordPan: text(),
     /** Invoices are created this many days before a period starts. */
     invoiceLeadDays: smallint().notNull().default(5),
+    /** Rent reminders (APPROACH §9): days before the due date (0 = on the day), then every N days overdue, up to a maximum. */
+    remindersEnabled: boolean().notNull().default(true),
+    reminderDaysBefore: smallint().array().notNull().default(sql`'{5,1,0}'::smallint[]`),
+    overdueReminderEveryDays: smallint().notNull().default(7),
+    overdueReminderMax: smallint().notNull().default(3),
     updatedByUserId: uuid().references(() => user.id, { onDelete: "set null" }),
     ...timestamps,
   },
@@ -37,6 +42,8 @@ export const organizationSettings = pgTable(
     check("organization_settings_currency_chk", sql`${t.currency} ~ '^[A-Z]{3}$'`),
     check("organization_settings_pan_chk", sql`${t.landlordPan} is null or ${t.landlordPan} ~ '^[A-Z]{5}[0-9]{4}[A-Z]$'`),
     check("organization_settings_lead_days_chk", sql`${t.invoiceLeadDays} between 0 and 28`),
+    check("organization_settings_reminder_days_chk", sql`cardinality(${t.reminderDaysBefore}) <= 5 and 0 <= all(${t.reminderDaysBefore}) and 15 >= all(${t.reminderDaysBefore})`),
+    check("organization_settings_overdue_chk", sql`${t.overdueReminderEveryDays} between 1 and 30 and ${t.overdueReminderMax} between 0 and 10`),
   ],
 );
 

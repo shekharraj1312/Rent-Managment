@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { IndianRupee } from "lucide-react";
+import { IndianRupee, MessageCircle } from "lucide-react";
 import { requirePageOrgContext } from "@/server/auth/session";
 import { can } from "@/server/permissions/context";
 import { db } from "@/server/db";
@@ -18,6 +18,10 @@ import { formatInr } from "@/lib/money";
 import { formatBusinessDate, todayIST } from "@/lib/business-dates";
 import { formatIndianMobile } from "@/lib/phone";
 import { uuidParam } from "@/lib/validation";
+import { whatsappShareUrl } from "@/lib/whatsapp";
+import { reminderMessage } from "@/features/notifications/templates";
+import { appUrl } from "@/features/notifications/service";
+import { SendReminderButton } from "@/features/notifications/inbox-buttons";
 
 export const metadata: Metadata = { title: "Invoice" };
 
@@ -159,6 +163,48 @@ async function InvoiceDetail({ params }: Pick<PageProps<"/invoices/[invoiceId]">
           )}
         </CardContent>
       </Card>
+
+      {live && balance > 0n && can(ctx, "notification:send") && (
+        <Card>
+          <CardHeader>
+            <CardTitle as="h2">Remind the renter</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-3">
+            <p className="text-muted-foreground text-sm">
+              Automatic reminders go out before and after the due date. Send one now in the portal and by email, or share the message on WhatsApp.
+            </p>
+            <div className="flex flex-wrap items-start gap-2">
+              <SendReminderButton invoiceId={inv.id} />
+              {renter && (
+                <Button asChild variant="outline">
+                  <a
+                    href={whatsappShareUrl(
+                      reminderMessage(
+                        "manual_reminder",
+                        {
+                          organizationName: ctx.organizationName,
+                          renterName: renter.fullName.split(" ")[0]!,
+                          invoiceNumber: inv.number,
+                          period: inv.periodStart && inv.periodEnd ? `${formatBusinessDate(inv.periodStart)} – ${formatBusinessDate(inv.periodEnd)}` : null,
+                          balancePaise: balance,
+                          dueDate: inv.dueDate,
+                          unitLabel: `${place.propertyName} · ${place.unitName}`,
+                        },
+                        appUrl("/portal"),
+                      ).text,
+                      renter.phoneNumber,
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <MessageCircle aria-hidden /> Share on WhatsApp
+                  </a>
+                </Button>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {live && (can(ctx, "invoice:create") || can(ctx, "invoice:void")) && (
         <Card>

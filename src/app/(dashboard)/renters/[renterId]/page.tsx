@@ -19,6 +19,8 @@ import { formatIndianMobile } from "@/lib/phone";
 import { formatDateIN } from "@/lib/dates";
 import { formatBusinessDate, todayIST } from "@/lib/business-dates";
 import { uuidParam } from "@/lib/validation";
+import { getPortalStatus } from "@/features/portal/invitations";
+import { PortalAccess } from "@/features/portal/portal-access";
 
 export const metadata: Metadata = { title: "Renter" };
 
@@ -36,7 +38,7 @@ async function RenterDetail({ params }: Pick<PageProps<"/renters/[renterId]">, "
   const ctx = await requirePageOrgContext();
   const r = await getAccessibleRenter(db, ctx, renterId).catch(() => null);
   if (!r) notFound();
-  const history = await listRenterTenancies(db, ctx, renterId);
+  const [history, portal] = await Promise.all([listRenterTenancies(db, ctx, renterId), getPortalStatus(db, ctx, renterId)]);
   const today = todayIST();
   const archived = r.status === "archived";
 
@@ -54,7 +56,7 @@ async function RenterDetail({ params }: Pick<PageProps<"/renters/[renterId]">, "
   ];
 
   return (
-    <div className="grid max-w-3xl gap-6">
+    <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] gap-6">
       <PageHeader
         title={r.fullName}
         back={{ href: "/renters", label: "Renters" }}
@@ -129,6 +131,20 @@ async function RenterDetail({ params }: Pick<PageProps<"/renters/[renterId]">, "
           )}
         </CardContent>
       </Card>
+      {!archived && can(ctx, "renter:update") && (
+        <Card>
+          <CardHeader>
+            <CardTitle as="h2">Renter portal</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <PortalAccess
+              renterId={r.id}
+              linkedSince={portal.linkedSince ? formatDateIN(portal.linkedSince) : null}
+              pendingUntil={portal.pendingUntil ? formatDateIN(portal.pendingUntil) : null}
+            />
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
