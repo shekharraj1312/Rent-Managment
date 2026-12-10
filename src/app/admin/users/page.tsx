@@ -17,7 +17,7 @@ export const metadata: Metadata = { title: "Users · Platform admin" };
 
 export default function AdminUsersPage({ searchParams }: PageProps<"/admin/users">) {
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <PageHeader title="Users" description="Logins with masked contact details, for abuse review. Search by full mobile number or name." />
       <Suspense fallback={<LoadingState />}>
         <Users searchParams={searchParams} />

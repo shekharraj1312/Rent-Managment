@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { Client } from "pg";
 import { clearRateLimits, onboardLandlord, randomMobile, spaced } from "./helpers";
 
 const todayIST = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
@@ -68,4 +69,24 @@ test("every page carries the security headers", async ({ request }) => {
   expect(h["x-content-type-options"]).toBe("nosniff");
   expect(h["referrer-policy"]).toBe("strict-origin-when-cross-origin");
   expect(h["x-powered-by"]).toBeUndefined();
+});
+
+test("platform admin pages fit a 320px-wide phone", async ({ page }) => {
+  const mobile = await onboardLandlord(page, "Admin Layout Org");
+  const c = new Client({ connectionString: process.env.DATABASE_URL });
+  await c.connect();
+  await c.query(`update "user" set role = 'admin' where phone_number = $1`, [`+91${mobile}`]);
+  try {
+    await page.setViewportSize({ width: 320, height: 700 });
+    for (const path of ["/admin", "/admin/organizations", "/admin/users"]) {
+      await page.goto(path);
+      await page.waitForLoadState("networkidle");
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(over, path).toBeLessThanOrEqual(0);
+    }
+  } finally {
+    await c.query(`update "user" set role = 'user' where phone_number = $1`, [`+91${mobile}`]);
+    await c.end();
+  }
 });

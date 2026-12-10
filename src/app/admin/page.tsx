@@ -28,7 +28,7 @@ const METRICS: [string, string][] = [
 
 export default function AdminOverviewPage() {
   return (
-    <div className="grid gap-8">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-8">
       <PageHeader title="Platform overview" description="Counts and health only. Customer records are not shown here." />
       <Suspense fallback={<LoadingState />}>
         <Overview />

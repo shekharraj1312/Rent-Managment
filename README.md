@@ -5,6 +5,7 @@ Rent management for landlords and tenants in India's tier-2 and tier-3 cities. T
 - **Product spec:** [docs/MANIFEST.md](docs/MANIFEST.md)
 - **How we're building it:** [docs/APPROACH.md](docs/APPROACH.md)
 - **Decisions and deviations from the spec:** [docs/DECISIONS.md](docs/DECISIONS.md)
+- **Every screen, by scenario:** [docs/SCREENS.md](docs/SCREENS.md)
 
 **Status:** Milestone 1 is complete. It covers project setup, the database, sign-in (WhatsApp OTP or email), creating and switching organizations, permission checks and the audit log.
 

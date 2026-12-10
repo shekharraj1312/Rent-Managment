@@ -17,7 +17,7 @@ export const metadata: Metadata = { title: "Organizations · Platform admin" };
 
 export default function AdminOrganizationsPage({ searchParams }: PageProps<"/admin/organizations">) {
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <PageHeader title="Organizations" description="Activity counts and account status. Customer records are not shown." />
       <Suspense fallback={<LoadingState />}>
         <Organizations searchParams={searchParams} />
